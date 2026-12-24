@@ -9,7 +9,7 @@
 python server.py
 ```
 
-瀏覽器開 http://localhost:8765 。只需要 Python 3，不用另外裝套件。
+瀏覽器開 http://localhost:8793 。只需要 Python 3，不用另外裝套件。
 
 手機要用的話，得放到有 HTTPS（加密連線）的主機上，否則瀏覽器不給定位，也不能離線使用。
 

@@ -1,6 +1,6 @@
 """小伺服器：提供網頁，並且每天自動檢查一次空域圖資。
 
-用法：python server.py [--port 8765] [--host 127.0.0.1]
+用法：python server.py [--port 8793] [--host 127.0.0.1]
 """
 import argparse
 import datetime as dt
@@ -85,9 +85,14 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8793)
     ap.add_argument("--host", default="127.0.0.1")
     a = ap.parse_args()
+    ThreadingHTTPServer.allow_reuse_address = False  # 不然 Windows 會讓兩個程式搶同一個埠
+    try:
+        server = ThreadingHTTPServer((a.host, a.port), Handler)
+    except OSError:
+        sys.exit(f"{a.port} 這個埠有別的程式在用，請改用：python server.py --port 其他數字")
     threading.Thread(target=keep_updating, daemon=True).start()
     print(f"開啟 http://localhost:{a.port}", flush=True)
-    ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
+    server.serve_forever()
