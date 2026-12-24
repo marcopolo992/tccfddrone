@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>起飛前檢查</title>
+<meta name="theme-color" content="#14323f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>起飛前檢查</h1>
+  <a id="stamp" href="#dates" aria-live="polite">圖資日期讀取中…</a>
+</header>
+<main>
+  <section id="verdict" class="card" data-light="none" aria-live="polite">
+    <h2 id="verdict-title">先定位，或在地圖上點一下起飛點</h2>
+    <p id="verdict-where"></p>
+    <ul id="reasons"></ul>
+    <a id="official" class="button" target="_blank" rel="noopener" hidden>看官方圖台的這個位置</a>
+  </section>
+  <section id="mapbox">
+    <div id="map" role="application" aria-label="空域地圖"></div>
+    <div class="row">
+      <button id="locate" class="primary">定位我在哪</button>
+      <button id="basemap" aria-pressed="false">換成空照圖</button>
+    </div>
+  </section>
+  <section id="dates" class="card">
+    <div class="row head"><h2>圖資日期</h2><button id="refresh">立即檢查</button></div>
+    <p id="sync" role="status"></p>
+    <div id="sources"></div>
+  </section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin defer></script>
+<script src="app.js" type="module"></script>
+</body>
+</html>

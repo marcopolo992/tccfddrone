@@ -1,0 +1,8 @@
+# 圖資由程式自動抓，不進版本庫
+空域圖資/
+__pycache__/
+*.tmp
+*.bak
+*.log
+dist/
+build/

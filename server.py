@@ -1,0 +1,93 @@
+"""小伺服器：提供網頁，並且每天自動檢查一次空域圖資。
+
+用法：python server.py [--port 8765] [--host 127.0.0.1]
+"""
+import argparse
+import datetime as dt
+import json
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import airspace_update as air
+
+WEB = Path(__file__).resolve().parent / "web"
+EVERY = dt.timedelta(hours=24)      # 成功後隔多久再檢查
+RETRY = dt.timedelta(hours=1)       # 失敗後隔多久重試
+BUTTON_GAP = dt.timedelta(minutes=1)  # 「立即檢查」最短間隔，避免一直打擾民航局網站
+
+
+def due(status, now):
+    """任何一個來源該檢查了就回傳 True。"""
+    for key in air.JOBS:
+        s = status["sources"].get(key, {})
+        if not s.get("last_try"):
+            return True
+        wait = RETRY if s.get("error") else EVERY
+        if now - dt.datetime.fromisoformat(s["last_try"]) >= wait:
+            return True
+    return False
+
+
+def keep_updating():
+    while True:
+        try:
+            if due(air.load_status(), dt.datetime.now(air.TW)):
+                s = air.update()["sources"]
+                print("圖資檢查：" + "；".join(f"{k} {v['error'] or 'OK'}" for k, v in s.items()), flush=True)
+        except Exception as e:  # 背景執行緒不能死，下次再試
+            print("圖資檢查出錯：", repr(e), flush=True)
+        time.sleep(600)
+
+
+class Handler(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
+                      ".js": "text/javascript", ".geojson": "application/geo+json",
+                      ".webmanifest": "application/manifest+json"}
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=str(WEB), **k)
+
+    def translate_path(self, path):
+        clean = urllib.parse.unquote(urllib.parse.urlsplit(path).path)
+        if clean.startswith("/data/"):
+            name = clean[6:]
+            ok = name == "status.json" or (name.endswith(".geojson") and not set(name) & set('/\\:'))
+            return str(air.DATA / name) if ok else str(WEB / "_not_found_")
+        return super().translate_path(path)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+    def do_POST(self):
+        if self.path != "/api/update" or self.headers.get("X-Requested-With") != "app":
+            return self.send_error(404)
+        now, status = dt.datetime.now(air.TW), air.load_status()
+        tries = [s["last_try"] for s in status["sources"].values() if s.get("last_try")]
+        if not tries or now - dt.datetime.fromisoformat(max(tries)) >= BUTTON_GAP:
+            status = air.update()
+        body = json.dumps(status, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1")
+    a = ap.parse_args()
+    threading.Thread(target=keep_updating, daemon=True).start()
+    print(f"開啟 http://localhost:{a.port}", flush=True)
+    ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
