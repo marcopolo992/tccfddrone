@@ -28,6 +28,14 @@ button:disabled { opacity:.6; cursor:wait; }
 .src .day { font-size:1.3rem; font-weight:700; font-variant-numeric:tabular-nums; }
 .src p { font-size:.93rem; color:var(--soft); }
 .state { font-weight:700; } .state[data-level=ok] { color:var(--ok); } .state[data-level=warn] { color:var(--amber); } .state[data-level=bad] { color:var(--red); }
+#search { display:flex; gap:8px; } #search input { flex:1; min-width:0; }
+#found { margin:8px 0 0; background:#fff; border:1px solid var(--line); border-radius:8px; max-height:300px; overflow-y:auto; }
+#found button { display:block; width:100%; text-align:left; border:0; border-radius:0; border-bottom:1px solid var(--line); } #found small { display:block; color:var(--soft); font-size:.85rem; } #found li:last-child button { border:0; } #found p { padding:8px 16px; font-size:.93rem; }
+#layers { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; } #layers button { gap:6px; padding:6px 10px; font-size:.9rem; }
+#layers i { width:14px; height:14px; border-radius:3px; border:2px solid var(--c); background:color-mix(in srgb,var(--c) 35%,transparent); }
+#layers [aria-pressed=false] { opacity:.65; text-decoration:line-through; background:transparent; }
+.fort { font-size:12px; font-weight:700; color:#1d4f5c; white-space:nowrap; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff; }
+#reasons a { color:inherit; }
 #reasons li.red { font-weight:700; }
 #weather label { display:flex; gap:8px; align-items:center; min-width:0; max-width:100%; } #model { min-width:0; flex:1; } #weather label[hidden] { display:none; }
 select,input { font:inherit; min-height:44px; padding:6px 10px; border-radius:8px; border:1px solid #8fa2ac; background:#fff; color:var(--ink); max-width:100%; } #own { width:6em; }

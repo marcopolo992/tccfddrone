@@ -26,7 +26,7 @@ export function freshness(src, now = new Date()) {
 
 const rad = d => d * Math.PI / 180;
 
-export function inside([x, y], ring) {
+function inRing([x, y], ring) {
   let hit = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i], [xj, yj] = ring[j];
@@ -36,7 +36,7 @@ export function inside([x, y], ring) {
 }
 
 // 點到邊界的距離（公尺）；範圍小，用平面近似就夠
-export function edgeDistance([x, y], ring) {
+function ringDistance([x, y], ring) {
   const kx = 111320 * Math.cos(rad(y)), ky = 110574;
   let best = Infinity;
   for (let i = 1; i < ring.length; i++) {
@@ -48,6 +48,25 @@ export function edgeDistance([x, y], ring) {
   return best;
 }
 
+// 一塊範圍可能分成好幾片，中間也可能挖洞
+const pieces = g => g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+export const inside = (pt, g) => pieces(g).some(([outer, ...holes]) => inRing(pt, outer) && !holes.some(h => inRing(pt, h)));
+export const edgeDistance = (pt, g) => Math.min(...pieces(g).flat().map(r => ringDistance(pt, r)));
+
+// 兩點距離（公尺）
+export const between = (a, b) => Math.hypot((a.lng - b.lng) * 111320 * Math.cos(rad(a.lat)), (a.lat - b.lat) * 110574);
+
+// 使用者貼上的座標：24.13, 121.27 或 121.27 24.13 都認得；不是座標就回傳 null
+export function parseCoords(text) {
+  const m = text.trim().match(/^\(?\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*[NE]?\s*[,，、\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*[NE]?\s*\)?$/i);
+  if (!m) return null;
+  const [a, b] = [+m[1], +m[2]], ok = (lat, lng) => lat >= 10 && lat <= 27 && lng >= 114 && lng <= 123;
+  return ok(a, b) ? { lat: a, lng: b } : ok(b, a) ? { lat: b, lng: a } : null;
+}
+
+// 要塞堡壘：第二區外緣最遠是 600 + 4000 公尺（要塞堡壘地帶法第 3 條）
+export const FORT_M = 4600;
+
 // 地面到 400 呎之間會不會碰到：下限從地面起算就是全禁，否則是高度限制
 const fromGround = f => ['SFC', 'GND'].includes(f.properties.lower);
 
@@ -55,10 +74,9 @@ const fromGround = f => ['SFC', 'GND'].includes(f.properties.lower);
 export function judge(pt, features, freshLevels, accuracy = 0) {
   const hits = [], near = [];
   for (const f of features) {
-    const ring = f.geometry.coordinates[0];
-    if (inside(pt, ring)) hits.push(f);
+    if (inside(pt, f.geometry)) hits.push(f);
     else {
-      const d = edgeDistance(pt, ring);
+      const d = edgeDistance(pt, f.geometry);
       if (d <= NEAR_M + accuracy) near.push({ f, d });
     }
   }

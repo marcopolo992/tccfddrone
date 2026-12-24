@@ -1,4 +1,4 @@
-import { daylight, freshness, judge, judgeWeather, LATER_H, overall, twDate, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
+import { between, daylight, FORT_M, freshness, judge, judgeWeather, LATER_H, overall, parseCoords, twDate, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -25,10 +25,19 @@ async function load() {
   await apply(offline);
 }
 
+// 國家公園和要塞堡壘很少變動，跟著程式一起放，不用每天檢查
+let parks = null, forts = null;
+async function loadFixed() {
+  const one = async f => { try { return (await getJSON(f))[0]; } catch { return null; } };
+  parks ??= (await one('parks.geojson'))?.features ?? null; forts ??= await one('forts.json');
+}
+
 let round = 0;
 async function apply(offline) {
   // 可能同時有兩次重讀，先各自算好，只讓最後一次上畫面
   const mine = ++round, fresh = {}, features = [];
+  await loadFixed();
+  features.push(...parks ?? []);
   for (const key of Object.keys(LABEL)) {
     const src = status?.sources?.[key];
     fresh[key] = freshness(src);
@@ -75,18 +84,26 @@ function renderDates(offline) {
     if (src.error) box.append(el('p', `最近一次（${when(src.last_try)}）沒成功：${src.error}`));
     return box;
   }));
+  const k = el('div', '', { className: 'src' });
+  k.append(el('h3', '國家公園'), el('p', parks ? `${parks.length} 座，照各園最近一次公告的範圍（最新 ${Math.max(...parks.map(p => p.properties.year))} 年、最早 ${Math.min(...parks.map(p => p.properties.year))} 年）。資料：內政部國家公園署。` : '範圍檔讀不到，請自己確認是不是在國家公園裡。'));
+  k.append(el('h3', '要塞堡壘'), el('p', forts ? `${forts.points.length} 處。${forts.note}` : '清單讀不到，請自己確認附近有沒有要塞堡壘。'));
+  $('sources').append(k);
   const c = el('div', '', { className: 'src' });
   c.append(el('h3', '縣市公告的禁飛區'), el('div', '這裡沒有，要看官方圖台', { className: 'state' }));
   c.lastChild.dataset.level = 'warn';
-  c.append(el('p', '民航局還沒開放程式直接讀取，所以每次都要點進官方圖台確認。'));
+  c.append(el('p', '目前還沒接進來，每次都要點進官方圖台確認。'));
   $('sources').append(c);
 }
 
 // ---- 燈號 ----
-const KIND = { prohibited: '禁航區', restricted: '限航區', danger: '危險區', airport: '機場禁飛範圍', airport200: '機場外圍', heliport: '直升機場周圍' };
+const KIND = { prohibited: '禁航區', restricted: '限航區', danger: '危險區', airport: '機場禁飛範圍', airport200: '機場外圍', heliport: '直升機場周圍', park: '國家公園' };
 const title = p => `${KIND[p.kind]}：${p.name && p.id !== p.name && !p.kind.startsWith('airport') ? `${p.id} ${p.name}` : p.name || p.id}`;
 function reason(f) {
   const p = f.properties, li = el('li');
+  if (p.kind === 'park') {
+    li.append(el('strong', `在${p.name}裡`), el('p', '空拍要另外向管理處申請，跟民航局的規定分開算。'), el('a', '到主管機關網站看怎麼申請', { href: p.link, target: '_blank', rel: 'noopener' }));
+    return li;
+  }
   li.append(el('strong', title(p)));
   const ground = ['SFC', 'GND'].includes(p.lower);
   li.append(el('p', p.kind === 'airport200' ? '離地 200 呎（約 60 公尺）以上禁飛。' : ground ? '從地面起就禁飛，沒核准不能飛。' : `管制從 ${p.lower} 開始，往上到 ${p.upper}。`));
@@ -207,14 +224,20 @@ function renderVerdict() {
   const v = judge([here.lng, here.lat], features, Object.values(fresh).map(f => f.level), here.accuracy ?? 0);
   const { limit } = limitNow(), w = judgeWeather(wx?.data, limit), sun = daylight(here.lat, here.lng), sky = skyReasons(w, sun, limit);
   const light = overall(v.light, sun.level, w.level);
-  const heading = v.light === 'red' ? '這裡不能直接飛' : sun.level === 'red' ? '現在天黑，不能飛' : w.wind === 'red' ? '風太大，現在別飛' : v.stale ? '圖資不能當準，先別靠這個結果' : v.hits.length ? '這裡有高度限制' : v.near.length ? '旁邊就是管制範圍' : !w.known ? (wx?.loading && !wx.data ? '氣象讀取中…' : '氣象還沒確認') : w.wind === 'yellow' ? '風偏大，要小心' : sun.level === 'yellow' ? '快日落了' : '還差一步：看官方圖台';
+  const heading = v.light === 'red' ? '這裡不能直接飛' : sun.level === 'red' ? '現在天黑，不能飛' : w.wind === 'red' ? '風太大，現在別飛' : v.stale ? '圖資不能當準，先別靠這個結果' : v.hits.length ? (v.hits.some(f => f.properties.kind !== 'park') ? '這裡有高度限制' : '這裡要另外申請') : v.near.length ? '旁邊就是管制範圍' : !w.known ? (wx?.loading && !wx.data ? '氣象讀取中…' : '氣象還沒確認') : w.wind === 'yellow' ? '風偏大，要小心' : sun.level === 'yellow' ? '快日落了' : '還差一步：看官方圖台';
   const where = `${here.lat.toFixed(5)}, ${here.lng.toFixed(5)}` + (here.accuracy ? `（定位誤差約 ${Math.round(here.accuracy)} 公尺）` : '（手動選的位置）');
   const items = v.hits.map(reason);
   if (v.stale) items.unshift(el('li', Object.entries(fresh).filter(([, f]) => f.level === 'bad').map(([k, f]) => `${LABEL[k]}：${f.text}`).join('；')));
+  const fort = (forts?.points ?? []).map(p => ({ ...p, d: between(here, p) })).filter(p => p.d <= FORT_M + (here.accuracy ?? 0)).sort((a, b) => a.d - b.d)[0];
+  if (fort) {
+    const li = el('li');
+    li.append(el('strong', `約 ${(fort.d / 1000).toFixed(1)} 公里外是要塞堡壘：${fort.name}`), el('p', '國防部公告的要塞堡壘附近，沒經過許可就拍攝、測量有刑責。這裡標的位置只是大概，實際範圍要先問國防部。'));
+    items.push(li);
+  }
   for (const n of v.near.slice(0, 3)) items.push(el('li', n.d <= Math.max(here.accuracy ?? 0, 10)
     ? `你就在邊界上：${title(n.f.properties)}。定位有誤差，請當成已經在範圍裡。`
     : `${Math.round(n.d / 10) * 10} 公尺外就是${title(n.f.properties)}，別飛過去。`));
-  if (!v.hits.length && !v.stale) items.push(el('li', '沒有碰到限航區、機場或直升機場。縣市公告的禁飛區不在圖資裡，要點下面的按鈕確認。'));
+  if (!v.hits.length && !v.stale) items.push(el('li', `沒有碰到限航區、機場、直升機場${parks ? '或國家公園' : ''}。縣市公告的禁飛區不在圖資裡，要點下面的按鈕確認。`));
   // 會擋下來的排最前面，其他接在空域後面
   const line = ([lv, t]) => el('li', t, { className: lv });
   items.unshift(...sky.filter(r => r[0] === 'red').map(line)); items.push(...sky.filter(r => r[0] !== 'red').map(line));
@@ -239,13 +262,63 @@ function setHere(lat, lng, accuracy) {
 }
 
 // ---- 地圖 ----
-const COLOR = { airport200: '#c98200' };
+const LAYERS = [
+  { id: 'restricted', name: '限航區', color: '#7b2d8e', kinds: ['restricted', 'prohibited', 'danger'] },
+  { id: 'airport', name: '機場', color: '#b3201b', kinds: ['airport', 'heliport'] },
+  { id: 'airport200', name: '機場外圍', color: '#c98200', kinds: ['airport200'] },
+  { id: 'park', name: '國家公園', color: '#3d7a1f', kinds: ['park'] },
+  { id: 'fort', name: '要塞堡壘', color: '#1d4f5c', kinds: [] },
+];
+const hidden = new Set(saved.get('hidden').split(',').filter(Boolean));
+$('layers').append(...LAYERS.map(l => {
+  const b = el('button', '', { type: 'button' }), i = el('i');
+  i.style.setProperty('--c', l.color); b.append(i, l.name); b.setAttribute('aria-pressed', !hidden.has(l.id));
+  b.onclick = () => {
+    hidden.has(l.id) ? hidden.delete(l.id) : hidden.add(l.id);
+    b.setAttribute('aria-pressed', !hidden.has(l.id)); saved.set('hidden', [...hidden].join(',')); renderZones();
+  };
+  return b;
+}));
+
 function renderZones() {
   if (!map) return;
-  zones?.remove();
-  const order = [...state.features].sort((a, b) => (b.properties.kind === 'airport200') - (a.properties.kind === 'airport200'));
-  zones = L.geoJSON(order, { interactive: false, style: f => ({ color: COLOR[f.properties.kind] ?? '#b3201b', weight: 1.5, fillOpacity: f.properties.kind === 'airport200' ? .12 : .25 }) }).addTo(map);
+  zones?.remove(); zones = L.layerGroup();
+  // 大塊的先畫，小塊的疊上面
+  for (const id of ['park', 'airport200', 'restricted', 'airport']) {
+    const l = LAYERS.find(x => x.id === id);
+    if (hidden.has(id)) continue;
+    L.geoJSON(state.features.filter(f => l.kinds.includes(f.properties.kind)), { interactive: false,
+      style: { color: l.color, weight: 1.5, fillOpacity: id === 'park' || id === 'airport200' ? .12 : .25 } }).addTo(zones);
+  }
+  if (!hidden.has('fort')) for (const p of forts?.points ?? []) {
+    L.circle([p.lat, p.lng], { radius: FORT_M, interactive: false, color: '#1d4f5c', weight: 1, dashArray: '5 5', fillOpacity: .06 }).addTo(zones);
+    L.marker([p.lat, p.lng], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'fort', html: '▲', iconSize: [14, 14] }) }).addTo(zones);
+  }
+  zones.addTo(map);
 }
+
+// ---- 搜尋 ----
+function goTo(lat, lng) { $('found').hidden = true; setHere(lat, lng); map?.setView([lat, lng], 15); }
+let asked = 0;
+$('search').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('q').value.trim(), box = $('found'), at = parseCoords(text), mine = ++asked;
+  if (!text) return;
+  if (at) return goTo(at.lat, at.lng);
+  const say = t => { const li = el('li'); li.append(el('p', t)); box.replaceChildren(li); };
+  box.hidden = false; say('搜尋中…');
+  let rows;
+  try {
+    const r = await fetch('api/search?q=' + encodeURIComponent(text)); rows = await r.json();
+    if (!r.ok) throw new Error(rows.error);
+  } catch (err) { if (mine === asked) say(err instanceof TypeError ? '連不上伺服器。可以改貼座標，或直接點地圖。' : err.message); return; }
+  if (mine !== asked) return;
+  if (!rows.length) return say('找不到。換個短一點的名稱試試（門牌號碼常常找不到），也可以貼座標或直接點地圖。');
+  box.replaceChildren(...rows.map(r => {
+    const li = el('li'), b = el('button', r.name, { type: 'button' }); b.append(el('small', r.where)); b.onclick = () => goTo(r.lat, r.lng); li.append(b); return li;
+  }));
+  box.append(Object.assign(el('li'), { innerHTML: '<p class="small">地名資料 © OpenStreetMap 貢獻者</p>' }));
+};
 
 function startMap() {
   if (!window.L) { $('map').textContent = '地圖載入不了，定位和判斷還是能用。'; return; }

@@ -1,7 +1,7 @@
 // node --test tests/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, daylight, freshness, judge, judgeWeather, overall, sunTimes, twDate } from '../web/logic.js';
+import { activeVersion, between, daylight, freshness, judge, judgeWeather, overall, parseCoords, sunTimes, twDate } from '../web/logic.js';
 
 const at = s => new Date(s + '+08:00');
 const src = (o = {}) => ({
@@ -90,4 +90,20 @@ test('雨、打雷、能見度、合併燈號', () => {
   assert.deepEqual([w.rain.toFixed(1), w.pop, w.thunder, w.vis], ['0.7', 80, true, 600]);
   assert.equal(overall('yellow', 'ok', 'red'), 'red');
   assert.equal(overall('ok', 'ok', 'ok'), 'yellow');
+});
+
+test('多片、有洞的範圍', () => {
+  const sq = (x, y, r) => [[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r], [x - r, y - r]];
+  const F = [{ properties: { kind: 'park' }, geometry: { type: 'MultiPolygon', coordinates: [[sq(121, 24, .1), sq(121, 24, .05)], [sq(122, 24, .1)]] } }];
+  const hit = (x, y) => judge([x, y], F, ['ok']).hits.length;
+  assert.deepEqual([hit(121.08, 24), hit(121, 24), hit(122, 24), hit(121.5, 24)], [1, 0, 1, 0]);
+  assert.equal(judge([121.08, 24], F, ['ok']).light, 'yellow');
+  assert.equal(judge([121.048, 24], F, ['ok']).near.length, 1);   // 洞的邊緣也算靠近
+});
+
+test('貼座標', () => {
+  for (const t of ['24.137, 121.276', '24.137 121.276', '121.276,24.137', '(24.137，121.276)', '24.137N 121.276E'])
+    assert.deepEqual(parseCoords(t), { lat: 24.137, lng: 121.276 }, t);
+  for (const t of ['武嶺', '信義路五段7號', '35.6, 139.7', '24.137', '中山路 24 121 號']) assert.equal(parseCoords(t), null, t);
+  assert.ok(Math.abs(between({ lat: 24, lng: 121 }, { lat: 24, lng: 121.01 }) - 1017) < 3);
 });

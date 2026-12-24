@@ -1,4 +1,4 @@
-"""小伺服器：提供網頁、轉送氣象預報，並且每天自動檢查一次空域圖資。
+"""小伺服器：提供網頁、轉送氣象預報和地名搜尋，並且每天自動檢查一次空域圖資。
 
 用法：python server.py [--port 8793] [--host 127.0.0.1]
 """
@@ -13,6 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import airspace_update as air
+import places
 import weather
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -75,9 +76,15 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        if url.path == "/api/search":
+            try:
+                return self.reply(places.search(q.get("q", "")))
+            except Exception as e:
+                print("地名搜尋失敗：", repr(e), flush=True)
+                return self.reply({"error": "地名搜尋服務連不上，可以改貼座標或直接點地圖"}, 502)
         if url.path != "/api/weather":
             return super().do_GET()
-        q = dict(urllib.parse.parse_qsl(url.query))
         try:
             self.reply(weather.forecast(q.get("lat", ""), q.get("lng", "")))
         except weather.BadPlace as e:

@@ -1,6 +1,6 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
-const CACHE = 'preflight-2';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'icon.svg', 'manifest.webmanifest',
+const CACHE = 'preflight-3';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -9,6 +9,7 @@ self.addEventListener('activate', e => e.waitUntil(
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
+  if (url.pathname.endsWith('/api/search')) return;   // 搜尋不存在裝置裡
   const lib = url.hostname === 'unpkg.com';
   if (e.request.method !== 'GET' || (!lib && url.origin !== location.origin)) return;
   e.respondWith((async () => {
