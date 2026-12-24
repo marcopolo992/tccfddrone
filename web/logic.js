@@ -67,3 +67,67 @@ export function judge(pt, features, freshLevels, accuracy = 0) {
   const stale = freshLevels.includes('bad');
   return { light: red ? 'red' : 'yellow', hits: hits.sort((a, b) => fromGround(b) - fromGround(a)), near, stale };
 }
+
+// ---------- 日出日落（自己算，離線也有；跟官方時刻差一分鐘左右） ----------
+export const DUSK_WARN_MIN = 60;    // 日落前多久開始提醒
+
+export function sunTimes(day, lat, lng) {
+  const n = Date.parse(day + 'T00:00:00Z') / DAY - 10957, J = n - lng / 360 + 0.0008;
+  const M = rad((357.5291 + 0.98560028 * J) % 360);
+  const L = M + rad(1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M) + 180 + 102.9372);
+  const noon = 946728000000 + (J + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L)) * DAY;
+  const sinD = Math.sin(L) * Math.sin(rad(23.44));
+  const half = Math.acos((Math.sin(rad(-0.833)) - Math.sin(rad(lat)) * sinD) / (Math.cos(rad(lat)) * Math.cos(Math.asin(sinD)))) / (2 * Math.PI) * DAY;
+  return { rise: new Date(noon - half), set: new Date(noon + half) };
+}
+
+// level：red = 日落後到日出前，yellow = 快日落，ok = 白天
+export function daylight(lat, lng, now = new Date()) {
+  const { rise, set } = sunTimes(twDate(now), lat, lng);
+  const next = sunTimes(twDate(new Date(now.getTime() + DAY)), lat, lng).rise;
+  const left = Math.floor((set - now) / 60000);
+  const level = now < rise || now >= set ? 'red' : left <= DUSK_WARN_MIN ? 'yellow' : 'ok';
+  return { level, rise, set, left, nextRise: now < rise ? rise : next };
+}
+
+// ---------- 風和雨 ----------
+export const LOOK_AHEAD_H = 2;      // 這趟飛行要看多遠：現在到兩小時後
+export const LATER_H = 12;          // 更晚的變化也先提醒
+export const WX_WARN_MIN = 60;      // 氣象抓下來超過多久算舊
+export const WX_BAD_MIN = 180;      // 超過多久就不能當準
+
+// 地面陣風、80 公尺、120 公尺高的風，取最大的那個
+export function worstWind(r) {
+  return [['gust', r.gust], ['wind10', r.wind10], ['wind80', r.wind80], ['wind120', r.wind120]]
+    .filter(([, v]) => Number.isFinite(v)).reduce((a, [at, v]) => v > a.v ? { at, v } : a, { at: null, v: -1 });
+}
+export const windLevel = (v, limit) => v >= limit ? 'red' : v >= limit * 2 / 3 ? 'yellow' : 'ok';
+
+// level：red = 風超過上限；yellow = 風偏大，或資料缺、太舊；ok = 風沒問題
+export function judgeWeather(wx, limit, now = new Date()) {
+  if (!wx?.hours) return { level: 'yellow', known: false, why: 'none' };
+  const s = now / 1000, age = (now - new Date(wx.fetched)) / 60000;
+  // 每一列的陣風和雨量是「到那個整點為止的一小時」
+  const soon = wx.hours.filter(r => r.t > s && r.t <= s + LOOK_AHEAD_H * 3600);
+  const later = wx.hours.filter(r => r.t > s + LOOK_AHEAD_H * 3600 && r.t <= s + LATER_H * 3600);
+  const recent = wx.now && Math.abs(s - wx.now.t) < 3600 ? [wx.now] : [];
+  const peak = [...recent, ...soon].map(worstWind).reduce((a, b) => b.v > a.v ? b : a, { at: null, v: -1 });
+  const full = soon.length >= LOOK_AHEAD_H && soon.every(r => [r.gust, r.wind80, r.wind120].every(Number.isFinite));
+  const wind = peak.v < 0 ? 'ok' : windLevel(peak.v, limit);
+  const why = !full ? 'gap' : age > WX_BAD_MIN || age < -10 ? 'old' : null;
+  const sum = (k, f) => soon.reduce((a, r) => f(a, Number.isFinite(r[k]) ? r[k] : 0), 0);
+  const vis = Math.min(...soon.map(r => r.vis ?? Infinity));
+  const order = { ok: 0, yellow: 1, red: 2 };
+  return {
+    level: wind === 'red' ? 'red' : why || age > WX_WARN_MIN ? 'yellow' : wind,
+    known: !why, why, wind, peak, age,
+    rain: sum('rain', (a, b) => a + b), pop: sum('pop', Math.max), thunder: soon.some(r => r.code >= 95),
+    vis: Number.isFinite(vis) ? vis : null,
+    // 之後第一個比現在更糟的時段
+    later: later.map(r => ({ t: r.t, ...worstWind(r) })).map(r => ({ ...r, level: windLevel(r.v, limit) }))
+      .find(r => order[r.level] > order[wind]) ?? null,
+  };
+}
+
+// 三種結果合在一起取最嚴的；這裡永遠不會給綠燈
+export const overall = (...levels) => levels.includes('red') ? 'red' : 'yellow';

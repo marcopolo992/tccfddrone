@@ -6,7 +6,7 @@ header { background:var(--deep); color:#fff; padding:10px 16px; padding-top:max(
 h1 { font-size:1.15rem; margin:0; } h2 { font-size:1.15rem; margin:0; line-height:1.4; } h3 { font-size:1rem; margin:0; }
 #stamp { display:flex; flex-wrap:wrap; gap:0 12px; color:#fff; font-size:.9rem; padding:6px 0; font-variant-numeric:tabular-nums; }
 #stamp[data-level=warn] { color:#ffd98a; } #stamp[data-level=bad] { color:#ffb9b3; font-weight:700; }
-main { max-width:1180px; margin:0 auto; padding:12px; display:grid; gap:12px; }
+main { max-width:1180px; margin:0 auto; padding:12px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
 .card { background:var(--card); border-radius:10px; padding:16px; border:1px solid var(--line); }
 p { margin:4px 0; } ul { margin:10px 0; padding:0; list-style:none; }
 #verdict[data-light=red] { background:var(--red); color:#fff; border-color:var(--red); }
@@ -28,4 +28,12 @@ button:disabled { opacity:.6; cursor:wait; }
 .src .day { font-size:1.3rem; font-weight:700; font-variant-numeric:tabular-nums; }
 .src p { font-size:.93rem; color:var(--soft); }
 .state { font-weight:700; } .state[data-level=ok] { color:var(--ok); } .state[data-level=warn] { color:var(--amber); } .state[data-level=bad] { color:var(--red); }
-@media (min-width:900px) { main { grid-template-columns:1fr 400px; align-items:start; } #mapbox { grid-row:1 / span 2; } #map { height:calc(100vh - 150px); } #verdict,#dates { grid-column:2; } }
+#reasons li.red { font-weight:700; }
+#weather label { display:flex; gap:8px; align-items:center; min-width:0; max-width:100%; } #model { min-width:0; flex:1; } #weather label[hidden] { display:none; }
+select,input { font:inherit; min-height:44px; padding:6px 10px; border-radius:8px; border:1px solid #8fa2ac; background:#fff; color:var(--ink); max-width:100%; } #own { width:6em; }
+#wx-now .big { font-size:1.3rem; font-weight:700; } #wx-now,table { font-variant-numeric:tabular-nums; }
+.small { font-size:.85rem; color:var(--soft); }
+#wx-table { overflow-x:auto; } table { border-collapse:collapse; width:100%; font-size:.93rem; margin:8px 0; }
+caption { text-align:left; color:var(--soft); padding-bottom:4px; } th,td { text-align:left; padding:6px 4px 6px 0; border-top:1px solid var(--line); white-space:nowrap; } thead th { border:0; font-size:.85rem; color:var(--soft); }
+td small { margin-left:3px; font-size:.8em; } td[data-level=yellow] { color:var(--amber); font-weight:700; } td[data-level=red] { color:var(--red); font-weight:700; }
+@media (min-width:900px) { main { grid-template-columns:minmax(0,1fr) 400px; align-items:start; } #mapbox { grid-row:1 / span 3; position:sticky; top:12px; } #map { height:calc(100vh - 150px); } #verdict,#weather,#dates { grid-column:2; min-width:0; } }

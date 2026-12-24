@@ -1,5 +1,5 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
-const CACHE = 'preflight-1';
+const CACHE = 'preflight-2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'icon.svg', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 
@@ -17,6 +17,10 @@ self.addEventListener('fetch', e => {
     try {
       const r = await fetch(e.request, { signal: AbortSignal.timeout(8000) });
       if (r.ok) await cache.put(e.request, r.clone());
+      if (r.ok && url.pathname.endsWith('/api/weather')) {   // 看過的地點只留最近 20 個
+        const old = (await cache.keys()).filter(k => k.url.includes('/api/weather'));
+        await Promise.all(old.slice(0, -20).map(k => cache.delete(k)));
+      }
       return r;
     } catch (err) {
       const old = await cache.match(e.request);

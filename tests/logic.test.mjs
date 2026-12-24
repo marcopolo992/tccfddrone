@@ -1,7 +1,7 @@
 // node --test tests/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, freshness, judge, twDate } from '../web/logic.js';
+import { activeVersion, daylight, freshness, judge, judgeWeather, overall, sunTimes, twDate } from '../web/logic.js';
 
 const at = s => new Date(s + '+08:00');
 const src = (o = {}) => ({
@@ -40,4 +40,54 @@ test('燈號', () => {
   assert.equal(judge([120.997, 24.05], F, ['ok']).near.length, 1);           // 約 300 公尺外
   assert.equal(judge([120.99, 24.05], F, ['ok']).near.length, 0);            // 約 1 公里外
   assert.equal(judge([120.99, 24.05], F, ['ok'], 800).near.length, 1);       // 定位誤差大就放寬
+});
+
+test('日出日落：跟預報服務的時刻差不到兩分鐘', () => {
+  const near = (d, unix) => assert.ok(Math.abs(d / 1000 - unix) < 120, `${d.toISOString()} 差 ${d / 1000 - unix} 秒`);
+  const a = sunTimes('2026-12-25', 25.03, 121.56);
+  near(a.rise, 1798151782); near(a.set, 1798189883);
+  near(sunTimes('2026-12-26', 25.03, 121.56).set, 1798276315);
+  const lv = t => daylight(25.03, 121.56, at(t)).level;
+  assert.deepEqual(['2026-12-25T00:30:00', '2026-12-25T06:30:00', '2026-12-25T06:45:00', '2026-12-25T16:30:00', '2026-12-25T17:15:00'].map(lv),
+    ['red', 'red', 'ok', 'yellow', 'red']);
+  assert.equal(twDate(daylight(25.03, 121.56, at('2026-12-25T20:00:00')).nextRise), '2026-12-26');
+  assert.equal(twDate(daylight(25.03, 121.56, at('2026-12-25T02:00:00')).nextRise), '2026-12-25');
+});
+
+const T0 = at('2026-12-25T09:30:00');
+const wx = (edit = {}, o = {}) => ({
+  fetched: '2026-12-25T09:28:00+08:00',
+  now: { t: T0 / 1000 - 600, gust: 3, wind10: 2 },
+  hours: Array.from({ length: 24 }, (_, i) => ({ t: at('2026-12-25T09:00:00') / 1000 + i * 3600, gust: 4, wind10: 2, wind80: 3, wind120: 3, rain: 0, pop: 0, code: 1, vis: 20000, ...edit[i] })), ...o });
+const jw = (e, o, t = T0) => judgeWeather(wx(e, o), 12, t);
+
+test('風：門檻、時間範圍、高處的風', () => {
+  assert.equal(jw().level, 'ok');
+  assert.equal(jw({ 1: { gust: 12 } }).level, 'red');       // 剛好到上限就不行
+  assert.equal(jw({ 1: { gust: 11.9 } }).level, 'yellow');
+  assert.equal(jw({ 1: { gust: 8 } }).level, 'yellow');     // 上限的三分之二
+  assert.equal(jw({ 1: { gust: 7.9 } }).level, 'ok');
+  assert.deepEqual(jw({ 2: { wind120: 13 } }).peak, { at: 'wind120', v: 13 });
+  assert.equal(jw({ 0: { gust: 20 } }).level, 'ok');        // 已經過去的一小時不算
+  assert.equal(jw({}, { now: { t: T0 / 1000 - 600, gust: 13 } }).level, 'red');
+  const l = jw({ 5: { gust: 9 }, 6: { gust: 15 } });
+  assert.deepEqual([l.level, l.later.level, l.later.v], ['ok', 'yellow', 9]);
+});
+
+test('氣象缺資料或太舊，不會當成沒風', () => {
+  assert.deepEqual([judgeWeather(null, 12).level, judgeWeather(null, 12).known], ['yellow', false]);
+  assert.equal(judgeWeather({ error: 'x' }, 12).known, false);
+  assert.equal(jw({ 1: { gust: null } }).known, false);
+  assert.equal(jw({ 1: { wind120: null } }).known, false);
+  assert.deepEqual([jw({}, { fetched: '2026-12-25T08:20:00+08:00' }).level, jw({}, { fetched: '2026-12-25T08:20:00+08:00' }).known], ['yellow', true]);
+  assert.equal(jw({}, { fetched: '2026-12-25T06:00:00+08:00' }).known, false);
+  assert.equal(jw({ 1: { gust: 15 } }, { fetched: '2026-12-25T06:00:00+08:00' }).level, 'red');
+  assert.equal(jw({}, {}, at('2026-12-27T09:30:00')).known, false);
+});
+
+test('雨、打雷、能見度、合併燈號', () => {
+  const w = jw({ 1: { rain: .5, pop: 60 }, 2: { rain: .2, pop: 80, code: 95, vis: 600 } });
+  assert.deepEqual([w.rain.toFixed(1), w.pop, w.thunder, w.vis], ['0.7', 80, true, 600]);
+  assert.equal(overall('yellow', 'ok', 'red'), 'red');
+  assert.equal(overall('ok', 'ok', 'ok'), 'yellow');
 });

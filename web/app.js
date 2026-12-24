@@ -1,4 +1,4 @@
-import { freshness, judge, twDate } from './logic.js';
+import { daylight, freshness, judge, judgeWeather, LATER_H, overall, twDate, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -98,19 +98,131 @@ function reason(f) {
   return li;
 }
 
+// ---- 機型 ----
+// 抗風數字取自各家官網規格頁（2026-12-25 查）。沒選就用裡面最低的
+const MODELS = [['x10', 'Skydio X10', 12.8], ['air3', 'DJI Air 3／Air 3S', 12], ['mavic', 'DJI Mavic 3 系列／Mavic 4 Pro', 12],
+  ['matrice', 'DJI Matrice 4／30／300／350／400', 12], ['mini4', 'DJI Mini 4 Pro', 10.7], ['mini5', 'DJI Mini 5 Pro', 12]];
+const LOWEST = Math.min(...MODELS.map(m => m[2]));
+const saved = { get: k => { try { return localStorage.getItem(k) ?? ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* 存不了就算了 */ } } };
+$('model').append(new Option('還沒選', ''), ...MODELS.map(([id, name, v]) => new Option(`${name}（${v} m/s）`, id)), new Option('其他，自己填', 'own'));
+$('model').value = saved.get('model'); if ($('model').selectedIndex < 0) $('model').value = '';
+$('own').value = saved.get('own');
+// known = false 表示用的是保守預設值
+function limitNow() {
+  const id = $('model').value, own = parseFloat($('own').value), m = MODELS.find(x => x[0] === id);
+  if (m) return { limit: m[2], known: true };
+  return id === 'own' && own >= 3 && own <= 25 ? { limit: own, known: true } : { limit: LOWEST, known: false };
+}
+function modelChanged() {
+  saved.set('model', $('model').value); saved.set('own', $('own').value);
+  $('own-box').hidden = $('model').value !== 'own'; renderWeather(); renderVerdict();
+}
+$('model').onchange = $('own').oninput = modelChanged;
+
+// ---- 氣象 ----
+const WX_KEEP = 10 * 60000;
+let wx = null, wxRound = 0;   // wx：{ key, data, error, offline, loading, at }
+const wxKey = () => `lat=${here.lat.toFixed(2)}&lng=${here.lng.toFixed(2)}`;
+
+async function loadWeather() {
+  if (!here) return;
+  const key = wxKey(), old = wx?.key === key ? wx : null;
+  if (old?.loading || (old?.data && !old.error && !old.offline && Date.now() - old.at < WX_KEEP)) return;
+  const mine = ++wxRound;
+  wx = { ...old, key, loading: true };
+  if (!old) { renderWeather(); renderVerdict(); }
+  let next;
+  try {
+    const r = await fetch('api/weather?' + key), body = await r.json();
+    next = r.ok ? { data: body, offline: r.headers.get('X-Offline') === '1' } : { data: old?.data, error: body.error ?? '氣象服務出錯' };
+  } catch { next = { data: old?.data, error: '連不上伺服器' }; }
+  if (mine !== wxRound) return;   // 等的時候已經換地點了
+  wx = { key, at: Date.now(), ...next };
+  renderWeather(); renderVerdict();
+}
+
+const hm = t => new Date(t).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const hour = t => hm(t).slice(0, 2);
+const ms = v => Number.isFinite(v) ? v.toFixed(1) : '—';
+const WHERE = { gust: '地面陣風', wind10: '地面風速', wind80: '80 公尺高的風', wind120: '120 公尺高的風' };
+const sky = c => c == null ? '—' : c >= 95 ? '雷雨' : c >= 85 ? '陣雪' : c >= 80 ? '陣雨' : c >= 71 && c <= 77 ? '下雪' : c >= 61 ? '下雨' : c >= 51 ? '毛毛雨' : c >= 45 ? '有霧' : c === 3 ? '陰天' : c === 2 ? '多雲' : '晴';
+
+function renderWeather() {
+  if (!here) return;
+  const { limit, known } = limitNow(), d = wx?.data, sun = daylight(here.lat, here.lng), out = [];
+  if (d) {
+    const n = d.now;
+    out.push(el('p', `陣風 ${ms(n.gust)} m/s`, { className: 'big' }),
+      el('p', `上限 ${limit} m/s${known ? '' : `（${$('model').value ? '還沒填好上限' : '還沒選機型'}，先用最保守的數字）`}｜${sky(n.code)}｜${Number.isFinite(n.temp) ? Math.round(n.temp) + '°C' : '—'}`));
+  }
+  out.push(el('p', `今天日出 ${hm(sun.rise)}，日落 ${hm(sun.set)}`));
+  if (d) out.push(el('p', `預報抓取時間：${when(d.fetched)}${wx.offline ? '（現在離線，用存起來的）' : ''}`));
+  if (wx?.loading && !d) out.push(el('p', '氣象讀取中…'));
+  if (wx?.error) out.push(el('p', `這次沒抓到新的氣象：${wx.error}`));
+  $('wx-now').replaceChildren(...out);
+
+  $('wx-table').replaceChildren();
+  const s = Date.now() / 1000, rows = (d?.hours ?? []).filter(r => r.t > s && r.t <= s + LATER_H * 3600);
+  if (!rows.length) return;
+  const t = el('table'), head = el('tr'), body = el('tbody');
+  t.append(el('caption', `接下來 ${LATER_H} 小時（風速單位 m/s，每秒幾公尺）`));
+  for (const h of ['時段', '陣風', '120 公尺', '降雨', '天氣']) head.append(el('th', h, { scope: 'col' }));
+  const wind = v => {
+    const c = el('td', ms(v)), lv = Number.isFinite(v) ? windLevel(v, limit) : 'ok';
+    if (lv !== 'ok') { c.dataset.level = lv; c.append(el('small', lv === 'red' ? '超過' : '偏大')); }
+    return c;
+  };
+  for (const r of rows) {
+    const tr = el('tr');
+    tr.append(el('th', `${hour((r.t - 3600) * 1000)}–${hour(r.t * 1000)}`, { scope: 'row' }), wind(r.gust), wind(r.wind120),
+      el('td', r.pop == null ? '—' : `${r.pop}%`), el('td', r.pop >= 60 && r.code < 51 ? '可能下雨' : sky(r.code)));
+    body.append(tr);
+  }
+  const th = el('thead'); th.append(head); t.append(th, body); $('wx-table').append(t);
+}
+
+// 氣象和天色的原因：[燈色, 文字]
+function skyReasons(w, sun, limit) {
+  const out = [];
+  if (sun.level === 'red') out.push(['red', `現在是日落後、日出前，沒有申請核准不能飛。下一次日出 ${hm(sun.nextRise)}。`]);
+  if (sun.level === 'yellow') out.push(['yellow', `再 ${sun.left} 分鐘就日落（${hm(sun.set)}），要在那之前降落。`]);
+  const wind = `接下來兩小時${WHERE[w.peak?.at]}最大 ${ms(w.peak?.v)} m/s`;
+  if (w.wind === 'red') out.push(['red', `${wind}，超過上限 ${limit} m/s，別起飛。`]);
+  else if (w.wind === 'yellow') out.push(['yellow', `${wind}，已經到上限 ${limit} m/s 的三分之二以上，要小心。`]);
+  if (!w.known) out.push(['yellow', wx?.loading && !wx.data ? '氣象讀取中…' : w.why === 'old' ? '氣象資料超過 3 小時，不能當準，請連上網路再看一次。'
+    : w.why === 'gap' ? '預報有缺數字，不能確定風有多大。' : `抓不到氣象（${wx?.error ?? '還沒讀取'}），風和雨要自己確認。`]);
+  else if (w.age > WX_WARN_MIN) out.push(['yellow', `氣象是 ${Math.floor(w.age)} 分鐘前抓的，可能已經變了。`]);
+  if (w.thunder) out.push(['yellow', '兩小時內可能有雷雨，聽到雷聲就別飛。']);
+  else if (w.rain >= 0.1 || w.pop >= 50) out.push(['yellow', `兩小時內可能下雨（機率 ${w.pop}%${w.rain >= 0.1 ? `，約 ${w.rain.toFixed(1)} 毫米` : ''}）。機器不能淋雨的話先別飛。`]);
+  if (w.vis != null && w.vis < 1000) out.push(['yellow', `能見度可能只有 ${Math.round(w.vis / 100) * 100} 公尺，要能一直看得到飛機才能飛。`]);
+  if (w.known && w.later) out.push(['yellow', `${hour((w.later.t - 3600) * 1000)} 點以後${WHERE[w.later.at]}會到 ${ms(w.later.v)} m/s，${w.later.level === 'red' ? '會超過上限' : '會變得偏大'}。`]);
+  if (w.level === 'ok') out.push(['ok', `${wind}，風還好（上限 ${limit} m/s）。`]);
+  return out;
+}
+
+let shown = '';
 function renderVerdict() {
   if (!here) return;
   const { fresh, features } = state;
   const v = judge([here.lng, here.lat], features, Object.values(fresh).map(f => f.level), here.accuracy ?? 0);
-  $('verdict').dataset.light = v.light;
-  $('verdict-title').textContent = v.light === 'red' ? '這裡不能直接飛' : v.stale ? '圖資不能當準，先別靠這個結果' : v.hits.length ? '這裡有高度限制' : v.near.length ? '旁邊就是管制範圍' : '還差一步：看官方圖台';
-  $('verdict-where').textContent = `${here.lat.toFixed(5)}, ${here.lng.toFixed(5)}` + (here.accuracy ? `（定位誤差約 ${Math.round(here.accuracy)} 公尺）` : '（手動選的位置）');
+  const { limit } = limitNow(), w = judgeWeather(wx?.data, limit), sun = daylight(here.lat, here.lng), sky = skyReasons(w, sun, limit);
+  const light = overall(v.light, sun.level, w.level);
+  const heading = v.light === 'red' ? '這裡不能直接飛' : sun.level === 'red' ? '現在天黑，不能飛' : w.wind === 'red' ? '風太大，現在別飛' : v.stale ? '圖資不能當準，先別靠這個結果' : v.hits.length ? '這裡有高度限制' : v.near.length ? '旁邊就是管制範圍' : !w.known ? (wx?.loading && !wx.data ? '氣象讀取中…' : '氣象還沒確認') : w.wind === 'yellow' ? '風偏大，要小心' : sun.level === 'yellow' ? '快日落了' : '還差一步：看官方圖台';
+  const where = `${here.lat.toFixed(5)}, ${here.lng.toFixed(5)}` + (here.accuracy ? `（定位誤差約 ${Math.round(here.accuracy)} 公尺）` : '（手動選的位置）');
   const items = v.hits.map(reason);
   if (v.stale) items.unshift(el('li', Object.entries(fresh).filter(([, f]) => f.level === 'bad').map(([k, f]) => `${LABEL[k]}：${f.text}`).join('；')));
   for (const n of v.near.slice(0, 3)) items.push(el('li', n.d <= Math.max(here.accuracy ?? 0, 10)
     ? `你就在邊界上：${title(n.f.properties)}。定位有誤差，請當成已經在範圍裡。`
     : `${Math.round(n.d / 10) * 10} 公尺外就是${title(n.f.properties)}，別飛過去。`));
   if (!v.hits.length && !v.stale) items.push(el('li', '沒有碰到限航區、機場或直升機場。縣市公告的禁飛區不在圖資裡，要點下面的按鈕確認。'));
+  // 會擋下來的排最前面，其他接在空域後面
+  const line = ([lv, t]) => el('li', t, { className: lv });
+  items.unshift(...sky.filter(r => r[0] === 'red').map(line)); items.push(...sky.filter(r => r[0] !== 'red').map(line));
+  // 每分鐘會重算一次；內容沒變就別重畫，免得展開的說明被收起來、報讀軟體一直念
+  const now = [light, heading, where, ...items.map(i => i.textContent)].join('\n');
+  if (now === shown) return;
+  shown = now;
+  $('verdict').dataset.light = light; $('verdict-title').textContent = heading; $('verdict-where').textContent = where;
   $('reasons').replaceChildren(...items);
   $('official').href = `${OFFICIAL}&center=${here.lng.toFixed(6)},${here.lat.toFixed(6)}&level=13`;
   $('official').hidden = false;
@@ -123,7 +235,7 @@ function setHere(lat, lng, accuracy) {
       .on('dragend', () => { const p = pin.getLatLng(); setHere(p.lat, p.lng); }).addTo(map);
     pin.setLatLng([lat, lng]);
   }
-  renderVerdict();
+  renderWeather(); renderVerdict(); loadWeather();
 }
 
 // ---- 地圖 ----
@@ -153,7 +265,7 @@ function startMap() {
 $('locate').onclick = () => {
   const b = $('locate'), done = t => { b.disabled = false; b.textContent = t; };
   b.disabled = true; b.textContent = '定位中…';
-  const fail = e => { done('再定位一次'); $('verdict-where').textContent = e?.code === 1 ? '沒有開放定位權限。可以到瀏覽器設定打開，或直接在地圖上點起飛點。' : '定位不到。請到空曠處再試，或直接在地圖上點起飛點。'; };
+  const fail = e => { done('再定位一次'); shown = ''; $('verdict-where').textContent = e?.code === 1 ? '沒有開放定位權限。可以到瀏覽器設定打開，或直接在地圖上點起飛點。' : '定位不到。請到空曠處再試，或直接在地圖上點起飛點。'; };
   if (!navigator.geolocation) return fail();
   navigator.geolocation.getCurrentPosition(p => {
     done('重新定位'); setHere(p.coords.latitude, p.coords.longitude, p.coords.accuracy);
@@ -174,9 +286,13 @@ $('refresh').onclick = async () => {
 };
 
 // 畫面一直開著也要會跨日換版；從背景切回來就重讀
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); tick(); } });
+// 時間一直走：日落、過了整點、氣象變舊都要跟著改
+const tick = () => { if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };
+setInterval(tick, 60000);
 setInterval(load, 30 * 60000);
 
 addEventListener('load', () => { startMap(); renderZones(); if (here) setHere(here.lat, here.lng, here.accuracy); });
 navigator.serviceWorker?.register('sw.js').catch(() => {});
+modelChanged();
 load();

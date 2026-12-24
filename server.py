@@ -1,4 +1,4 @@
-"""小伺服器：提供網頁，並且每天自動檢查一次空域圖資。
+"""小伺服器：提供網頁、轉送氣象預報，並且每天自動檢查一次空域圖資。
 
 用法：python server.py [--port 8793] [--host 127.0.0.1]
 """
@@ -13,6 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import airspace_update as air
+import weather
 
 WEB = Path(__file__).resolve().parent / "web"
 EVERY = dt.timedelta(hours=24)      # 成功後隔多久再檢查
@@ -64,6 +65,29 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
+    def reply(self, data, code=200):
+        body = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path != "/api/weather":
+            return super().do_GET()
+        q = dict(urllib.parse.parse_qsl(url.query))
+        try:
+            self.reply(weather.forecast(q.get("lat", ""), q.get("lng", "")))
+        except weather.BadPlace as e:
+            self.reply({"error": str(e)}, 400)
+        except ValueError as e:
+            self.reply({"error": f"氣象資料看不懂（{e}）"}, 502)
+        except Exception as e:
+            print("氣象抓取失敗：", repr(e), flush=True)
+            self.reply({"error": "連不上氣象服務"}, 502)
+
     def do_POST(self):
         if self.path != "/api/update" or self.headers.get("X-Requested-With") != "app":
             return self.send_error(404)
@@ -71,12 +95,7 @@ class Handler(SimpleHTTPRequestHandler):
         tries = [s["last_try"] for s in status["sources"].values() if s.get("last_try")]
         if not tries or now - dt.datetime.fromisoformat(max(tries)) >= BUTTON_GAP:
             status = air.update()
-        body = json.dumps(status, ensure_ascii=False).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.reply(status)
 
     def log_message(self, *a):
         pass
