@@ -18,7 +18,6 @@ import sys
 import threading
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -26,9 +25,9 @@ DATA = Path(__file__).resolve().parent / "空域圖資"
 TW = dt.timezone(dt.timedelta(hours=8))
 
 EAIP = "https://ais.caa.gov.tw/eaip/"
-KML_PAGE = "https://www.caa.gov.tw/Article.aspx?a=4138&lang=1"
-PARSER = 1  # 改了轉檔方式就加一，已經抓過的檔會重轉
-KML_FILE = "https://www.caa.gov.tw/FileAtt.ashx?lang=1&id="
+GIS = "https://dronegis.caa.gov.tw/server/rest/services/Hosted/"
+PAGE = 1000
+AGENT = "preflight-check/1.0"  # 照實報自己的名字；民航局圖台會擋 curl、Python 這類工具的預設名稱
 
 _lock = threading.Lock()
 
@@ -42,8 +41,8 @@ _lookup = socket.getaddrinfo
 socket.getaddrinfo = lambda *a, **k: sorted(_lookup(*a, **k), key=lambda x: x[0] != socket.AF_INET)
 
 
-def fetch(url, limit=20_000_000):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+def fetch(url, limit=40_000_000):
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
     with urllib.request.urlopen(req, timeout=40) as r:
         body = r.read(limit + 1)
     if len(body) > limit:
@@ -209,71 +208,94 @@ def parse_enr51(page, issue):
     return {"type": "FeatureCollection", "features": feats}
 
 
-# ---------- 民航局 KML（機場與直升機場） ----------
-_tag = lambda e: e.tag.split("}")[-1]
+# ---------- 民航局圖台（紅黃區、機場、商港、國家公園） ----------
+_PHONE = re.compile(r"\(?0\d{1,3}\)?[\s\-－]*\d{3,4}[\s\-－]?\d{3,4}(?:\s*(?:#|＃|轉|分機|ext\.?)\s*\d+)?"
+                    r"|(?<![\d\-－])\d{4}[\-－]?\d{4}(?!\d)(?:\s*(?:#|＃|轉|分機)\s*\d+)?")
 
 
-def _txt(e, name):
-    return " ".join((next((x.text for x in e if _tag(x) == name), "") or "").split())
+def phones(text):
+    """只留公務電話；承辦人姓名、信箱、手機屬個人資料，不收。"""
+    found = [m[0].strip() for m in _PHONE.finditer(re.sub(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+", " ", text or ""))]
+    return list(dict.fromkeys(x for x in found if not re.sub(r"\D", "", x).startswith("09")))
 
 
-def _coords(e):
-    return [tuple(map(float, c.split(",")[:2])) for y in e.iter() if _tag(y) == "coordinates" for c in (y.text or "").split()]
+def tidy_date(text):
+    """官方日期有西元、民國混寫；999 年那種代表沒有期限，回傳 None。"""
+    m = re.fullmatch(r"\s*(\d{2,4})[/.\-](\d{1,2})[/.\-](\d{1,2})\s*", str(text or ""))
+    if not m:
+        return None
+    y, mo, d = map(int, m.groups())
+    y += 1911 if y < 1000 else 0
+    try:
+        return dt.date(y, mo, d).isoformat() if y < 2200 else None
+    except ValueError:
+        return None
 
 
-def parse_kml(raw, file_date):
-    root = ET.fromstring(raw)
-    folder = lambda n: next((x for x in root.iter() if _tag(x) in ("Folder", "Document") and _txt(x, "name") == n), None)
-    airports, heliports = folder("機場四周禁止UAS範圍"), folder("直昇機場")
-    if airports is None or heliports is None:
-        raise DataProblem("檔案裡找不到機場或直升機場的資料夾")
-    src = "民航局 無人機禁限航圖資電子檔"
-    feats = []
-
-    def contact(e):
-        for p in e.iter():
-            if _tag(p) == "Placemark" and re.search(r"\d-\d{5}", _txt(p, "description")) and "FID" not in _txt(p, "description"):
-                return _txt(p, "description")
-        return ""
-
-    for d in airports:
-        if _tag(d) not in ("Document", "Folder"):
-            continue
-        name = _txt(d, "name")
-        rings = sorted((_coords(p) for p in d.iter() if _tag(p) == "Polygon"), key=km2)
-        # 每座機場應該有兩圈：小圈全禁、大圈離地 200 呎以上禁，而且小圈在大圈裡面
-        if len(rings) != 2:
-            raise DataProblem(f"{name} 的範圍不是兩圈")
-        inner, outer = rings
-        # 有些外圈畫成甜甜圈，所以比四邊的極值，不比中心點
-        within = all(min(p[k] for p in outer) <= min(p[k] for p in inner) and max(p[k] for p in inner) <= max(p[k] for p in outer) for k in (0, 1))
-        if not within or km2(outer) < 2 * km2(inner):
-            raise DataProblem(f"{name} 的內外圈關係不正常")
-        for kind, ring, up, low in (("airport", inner, "UNL", "SFC"), ("airport200", outer, "UNL", "200 FT AGL")):
-            feats.append(_feature({"id": name if kind == "airport" else name + "（200 呎）", "kind": kind, "name": name,
-                                   "upper": up, "lower": low, "remarks": contact(d), "source": src, "effective": file_date}, ring))
-
-    def leaves(e):
-        kids = [x for x in e if _tag(x) in ("Folder", "Document")]
-        return [l for k in kids for l in leaves(k)] if kids else [e]
-
-    for d in leaves(heliports):
-        name = _txt(d, "name")
-        # 小圈是停機坪，要的是半徑 1 公里的禁止範圍
-        rings = [c for c in (_coords(l) for l in d.iter() if _tag(l) == "LineString") if len(c) >= 30 and c[0] == c[-1] and km2(c) > 1]
-        if len(rings) != 1:
-            raise DataProblem(f"{name} 的邊界圓圈不是剛好一個")
-        feats.append(_feature({"id": name, "kind": "heliport", "name": name, "upper": "UNL", "lower": "SFC",
-                               "remarks": contact(d), "source": src, "effective": file_date}, rings[0]))
-    return {"type": "FeatureCollection", "features": feats}
+def _outline(geom, name):
+    if not geom or geom.get("type") not in ("Polygon", "MultiPolygon"):
+        raise DataProblem(f"{name} 沒有範圍")
+    polys = [geom["coordinates"]] if geom["type"] == "Polygon" else geom["coordinates"]
+    out = []
+    for poly in polys:
+        rings = [[[round(x, 5), round(y, 5)] for x, y in ring] for ring in poly]
+        for ring in rings:
+            if len(ring) < 4 or ring[0] != ring[-1]:
+                raise DataProblem(f"{name} 的範圍沒有閉合")
+            if not all(110 < x < 125 and 9 < y < 28 for x, y in ring):
+                raise DataProblem(f"{name} 的座標跑到臺灣附近以外")
+        out.append(rings)
+    if not out:
+        raise DataProblem(f"{name} 沒有範圍")
+    return {"type": "MultiPolygon", "coordinates": out}
 
 
-def parse_kml_page(page):
-    hits = re.findall(r'FileAtt\.ashx\?lang=1&(?:amp;)?id=(\d+)"[^>]*title="([^"]*\.km[lz])".*?最後更新日期：<b>(\d{4})/(\d\d)/(\d\d)', page, re.S)
-    if len(hits) != 1:
-        raise DataProblem("民航局圖資頁面上的 KML 檔不是剛好一個")
-    i, _, y, m, d = hits[0]
-    return i, f"{y}-{m}-{d}"
+def zone(f):
+    """紅黃區一筆。顏色看不懂就當紅區，寧可多擋。限航區另外用飛航指南的，回傳 None。"""
+    p = f["properties"]
+    name, sort = p["空域名稱"].strip(), int(p["空域類型"])
+    if sort == 6:
+        return None
+    kind = {4: "heliport" if "直昇機" in name or "直升機" in name else "airport", 5: "airport200"}.get(sort, "county")
+    return {"type": "Feature", "geometry": _outline(f["geometry"], name), "properties": {
+        "id": name, "name": name, "kind": kind, "color": "yellow" if p["限制區"] == "黃區" else "red",
+        "upper": "", "lower": "200 FT" if sort == 5 else "SFC", "remarks": (p["空域說明"] or "").replace("\r", "").strip(),
+        "agency": p["主管機關名稱"] or "", "consult": p.get("會商機關名稱") or "", "phones": phones(p["聯絡方式"]),
+        "start": tidy_date(p["有效日期起"]), "end": tidy_date(p["有效日期迄"])}}
+
+
+def port(f):
+    p = f["properties"]
+    return {"type": "Feature", "geometry": _outline(f["geometry"], p["name"]), "properties": {
+        "id": p["name"], "name": p["name"], "kind": "port", "color": "red" if "禁止" in (p["條件"] or "禁止") else "yellow",
+        "upper": "", "lower": "SFC", "remarks": p["說明"] or "", "agency": p["管理_及會商_機關"] or "", "consult": "",
+        "phones": phones(p["管理_及會商_機關聯絡方式"]), "start": None, "end": None}}
+
+
+_DEAD = ("www.ktnp.gov.tw", "np.cpami.gov.tw")   # 圖台上還列著、但已經連不到的網站
+
+
+def park(f):
+    p = f["properties"]
+    link = p.get("相關規") or ""
+    if any(h in link for h in _DEAD):
+        link = ""     # 畫面會改用國家公園署的連結
+    return {"type": "Feature", "geometry": _outline(f["geometry"], p["name_full"]), "properties": {
+        "id": p["name_full"], "name": p["name_full"], "kind": "park", "color": "yellow", "upper": "", "lower": "SFC",
+        "remarks": "", "agency": "", "consult": "", "phones": [], "start": None, "end": None,
+        "link": link if link.startswith("https://") else ""}}
+
+
+def merge(features):
+    """照名稱排好；同名的（一個園區分好幾塊）加編號，才能逐塊比對變動。"""
+    features = sorted(features, key=lambda f: (f["properties"]["id"], json.dumps(f["geometry"])))
+    seen = {}
+    for f in features:
+        i = f["properties"]["id"]
+        seen[i] = seen.get(i, 0) + 1
+        if seen[i] > 1:
+            f["properties"]["id"] = f"{i}（{seen[i]}）"
+    return {"type": "FeatureCollection", "features": features}
 
 
 # ---------- 比對、存檔 ----------
@@ -289,6 +311,8 @@ def compare(old, new):
         what = [n for n, diff in (
             ("範圍", a[i]["geometry"] != b[i]["geometry"]),
             ("高度", (p["upper"], p["lower"]) != (q["upper"], q["lower"])),
+            ("管制", p.get("color") != q.get("color")),
+            ("期限", (p.get("start"), p.get("end")) != (q.get("start"), q.get("end"))),
             ("說明", p["remarks"] != q["remarks"])) if diff]
         if what:
             out.append(f"{i} 的{'、'.join(what)}有變")
@@ -361,18 +385,61 @@ def update_restricted(folder, src, today, get):
         raise DataProblem("；".join(problems))
 
 
-def update_aerodrome(folder, src, today, get):
-    att, day = parse_kml_page(get(KML_PAGE).decode("utf-8", "replace"))
+def _ask(get, layer, **q):
+    data = json.loads(get(GIS + layer + "/query?" + urllib.parse.urlencode({"where": "1=1", **q})))
+    if "error" in data:
+        raise DataProblem(f"民航局圖台回報錯誤（{data['error'].get('message')}）")
+    return data
+
+
+def _layer(get, layer, pool):
+    """整層抓完，筆數一定要跟官方說的一樣。"""
+    n = _ask(get, layer, returnCountOnly="true", f="json")["count"]
+    pages = [pool.submit(_ask, get, layer, outFields="*", f="geojson", orderByFields="objectid", geometryPrecision=6,
+                         maxAllowableOffset=0.00001, resultOffset=o, resultRecordCount=PAGE) for o in range(0, n, PAGE)]
+    rows = [f for p in pages for f in p.result()["features"]]
+    if not n or len({f["properties"]["objectid"] for f in rows}) != n or len(rows) != n:
+        raise DataProblem(f"民航局圖台說有 {n} 筆，只拿到 {len(rows)} 筆")
+    return rows
+
+
+def update_zones(folder, src, today, get):
+    with ThreadPoolExecutor(3) as pool:   # 一次最多三個連線，不要給民航局添麻煩
+        main, extra, ports, parks = (_layer(get, x, pool) for x in (
+            "UAV_fs/FeatureServer/3", "Temporary_Area/FeatureServer/19",
+            "Commercial_Port_fs/FeatureServer/4", "National_Park_fs/FeatureServer/0"))
+        stat = _ask(get, "NFZ/FeatureServer/0", f="json", outStatistics=json.dumps([
+            {"statisticType": "max", "onStatisticField": "last_edited_date", "outStatisticFieldName": "d"}]))
+    day = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW).date().isoformat()
+    if day > today:
+        raise DataProblem(f"民航局圖台的更新日期 {day} 比今天還晚")
+    # 「臨時空域」平常都已經併在紅黃區裡，沒併到的才補
+    known = {f["properties"]["空域名稱"] for f in main}
+    main += [f for f in extra if f["properties"]["空域名稱"] not in known]
+    geo = merge([z for z in map(zone, main) if z] + [port(f) for f in ports] + [park(f) for f in parks])
+    for kind, least in (("airport", 10), ("airport200", 10), ("county", 1000), ("port", 1), ("park", 1)):
+        if sum(f["properties"]["kind"] == kind for f in geo["features"]) < least:
+            raise DataProblem(f"民航局圖台的資料少了「{kind}」這一類，需要人工確認")
+
+    versions, sha = src.get("versions", []), _digest(geo)
+    last = versions[-1] if versions and (folder / versions[-1]["file"]).exists() else None
     src["announced"] = [{"effective": day}]
-    versions = src.get("versions", [])
-    if any(v["effective"] == day and v["att"] == att and v.get("parser") == PARSER and (folder / v["file"]).exists() for v in versions):
+    if last and last["sha"] == sha:      # 內容沒變，只把官方更新日期往前推
+        last["effective"] = max(day, last["effective"])
         return
-    url = KML_FILE + att
-    raw = get(url)
-    versions = _store(folder, versions, parse_kml(raw, day), {
-        "file": f"機場與直升機場_{day}.geojson", "effective": day, "att": att, "parser": PARSER, "url": KML_PAGE})
-    (folder / f"民航局_無人機禁限航圖資_{day}.kml").write_bytes(raw)
-    src["versions"] = versions[-2:]
+    base = _load(folder / last["file"]) if last else None
+    if base:
+        guard(base, geo)
+        day = max(day, last["effective"])
+    file = f"空拍機紅黃區_{sha}.geojson"
+    _write(folder / file, geo)
+    changes = compare(base, geo) if base else None
+    if changes:
+        src["log"] = ([{"date": today, "changes": changes[:200], "total": len(changes)}] + src.get("log", []))[:30]
+    entry = {"file": file, "effective": day, "count": len(geo["features"]), "sha": sha, "changes": (changes or [])[:200] if base else None}
+    src["versions"] = [v for v in versions if v["file"] != file][-1:] + [entry]
+
+
 
 
 def _why(e):
@@ -383,7 +450,7 @@ def _why(e):
     return f"資料格式跟以前不一樣（{type(e).__name__}: {e}）"
 
 
-JOBS = {"restricted": update_restricted, "aerodrome": update_aerodrome}
+JOBS = {"zones": update_zones, "restricted": update_restricted}
 
 
 def update(folder=DATA, now=None, get=fetch):
@@ -409,13 +476,16 @@ def update(folder=DATA, now=None, get=fetch):
             status["sources"].setdefault(key, {"versions": []})
         with ThreadPoolExecutor(len(JOBS)) as pool:
             stale = [name for names in pool.map(run, JOBS) for name in names]
+        # 以前用過、現在換掉的來源（2024 年的機場 KML）：新來源成功了才收掉
+        if not status["sources"]["zones"]["error"]:
+            for key in set(status["sources"]) - set(JOBS):
+                stale += [v["file"] for v in status["sources"].pop(key)["versions"]]
+                stale += [f.name for f in folder.glob("民航局_無人機禁限航圖資_*.kml")]
         _write(folder / "status.json", status)
         # 只刪自己產生、而且已經不在清單上的舊版
         for name in stale:
             print("刪除過舊的圖資：", name)
             (folder / name).unlink(missing_ok=True)
-            if name.startswith("機場"):
-                (folder / f"民航局_無人機禁限航圖資_{name[-18:-8]}.kml").unlink(missing_ok=True)
         return status
 
 

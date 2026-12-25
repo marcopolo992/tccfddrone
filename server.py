@@ -4,6 +4,7 @@
 """
 import argparse
 import datetime as dt
+import gzip
 import json
 import sys
 import threading
@@ -20,6 +21,8 @@ WEB = Path(__file__).resolve().parent / "web"
 EVERY = dt.timedelta(hours=24)      # 成功後隔多久再檢查
 RETRY = dt.timedelta(hours=1)       # 失敗後隔多久重試
 BUTTON_GAP = dt.timedelta(minutes=1)  # 「立即檢查」最短間隔，避免一直打擾民航局網站
+
+_packed = {}   # 壓縮好的空域檔，檔案一改就重壓
 
 
 def due(status, now):
@@ -74,8 +77,31 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_gzip(self):
+        """空域檔有好幾 MB，壓縮後約五分之一，手機用行動網路才不會等太久。"""
+        path = Path(self.translate_path(self.path))
+        if not path.is_file():
+            return False
+        key = (str(path), path.stat().st_mtime_ns)
+        body = _packed.get(key)
+        if body is None:
+            body = gzip.compress(path.read_bytes(), 6)
+            if len(_packed) > 8:
+                _packed.clear()
+            _packed[key] = body
+        self.send_response(200)
+        self.send_header("Content-Type", "application/geo+json")
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        if url.path.endswith(".geojson") and "gzip" in self.headers.get("Accept-Encoding", "") and self.send_gzip():
+            return
         q = dict(urllib.parse.parse_qsl(url.query))
         if url.path == "/api/search":
             try:

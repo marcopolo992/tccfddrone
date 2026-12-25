@@ -1,5 +1,5 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
-const CACHE = 'preflight-3';
+const CACHE = 'preflight-4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 

@@ -12,14 +12,14 @@ export function activeVersion(src, today) {
 }
 
 // 圖資還能不能信：level = ok / warn / bad
-export function freshness(src, now = new Date()) {
+export function freshness(src, now = new Date(), { warn = CHECK_WARN_DAYS, bad = CHECK_BAD_DAYS } = {}) {
   const today = twDate(now), active = activeVersion(src, today);
   if (!active) return { level: 'bad', active: null, text: '還沒有可用的圖資' };
   const missed = (src.announced ?? []).filter(a => a.effective <= today && a.effective > active.effective).at(-1);
   if (missed) return { level: 'bad', active, text: `${missed.effective} 的新版已經生效，但還沒更新到` };
   const days = src.last_ok ? (now - new Date(src.last_ok)) / DAY : Infinity;
-  if (days > CHECK_BAD_DAYS) return { level: 'bad', active, text: `超過 ${CHECK_BAD_DAYS} 天沒有成功檢查，可能已經過期` };
-  if (days > CHECK_WARN_DAYS) return { level: 'warn', active, text: `已經 ${Math.floor(days)} 天沒有成功檢查` };
+  if (days > bad) return { level: 'bad', active, text: `超過 ${bad} 天沒有成功檢查，可能已經過期` };
+  if (days > warn) return { level: 'warn', active, text: `已經 ${Math.floor(days)} 天沒有成功檢查` };
   if (src.error) return { level: 'warn', active, text: '最近一次檢查沒成功，先用手上這版' };
   return { level: 'ok', active, text: '目前最新' };
 }
@@ -53,6 +53,22 @@ const pieces = g => g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
 export const inside = (pt, g) => pieces(g).some(([outer, ...holes]) => inRing(pt, outer) && !holes.some(h => inRing(pt, h)));
 export const edgeDistance = (pt, g) => Math.min(...pieces(g).flat().map(r => ringDistance(pt, r)));
 
+// 每塊範圍的外框，先用它把遠的排掉，五千多塊也算得快
+const boxes = new WeakMap();
+function bbox(g) {
+  let b = boxes.get(g);
+  if (!b) {
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of pieces(g).flat(2)) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
+    boxes.set(g, b);
+  }
+  return b;
+}
+const farFrom = ([x, y], g, m) => {
+  const [x0, y0, x1, y1] = bbox(g), dx = m / (111320 * Math.cos(rad(y))), dy = m / 110574;
+  return x < x0 - dx || x > x1 + dx || y < y0 - dy || y > y1 + dy;
+};
+
 // 兩點距離（公尺）
 export const between = (a, b) => Math.hypot((a.lng - b.lng) * 111320 * Math.cos(rad(a.lat)), (a.lat - b.lat) * 110574);
 
@@ -67,23 +83,24 @@ export function parseCoords(text) {
 // 要塞堡壘：第二區外緣最遠是 600 + 4000 公尺（要塞堡壘地帶法第 3 條）
 export const FORT_M = 4600;
 
-// 地面到 400 呎之間會不會碰到：下限從地面起算就是全禁，否則是高度限制
-const fromGround = f => ['SFC', 'GND'].includes(f.properties.lower);
+// 從地面起算、而且是紅區（禁止）的才擋；黃區是有條件、國家公園是要另外申請
+export const blocks = f => ['SFC', 'GND'].includes(f.properties.lower) && f.properties.color !== 'yellow' && f.properties.kind !== 'park';
 
-// 綠燈不會在這裡出現：縣市公告不在圖資裡，一定要人看過官方圖台
-export function judge(pt, features, freshLevels, accuracy = 0) {
-  const hits = [], near = [];
+// 不亮綠燈：警特報還沒接，最後一定要人看過官方圖台
+// 還沒開始的短期活動（跨年、升旗）放在 soon，不算在 hits
+export function judge(pt, features, freshLevels, accuracy = 0, today = twDate()) {
+  const hits = [], near = [], soon = [];
   for (const f of features) {
-    if (inside(pt, f.geometry)) hits.push(f);
+    if (farFrom(pt, f.geometry, NEAR_M + accuracy + 50)) continue;
+    if (inside(pt, f.geometry)) (f.properties.start > today ? soon : hits).push(f);
     else {
       const d = edgeDistance(pt, f.geometry);
       if (d <= NEAR_M + accuracy) near.push({ f, d });
     }
   }
   near.sort((a, b) => a.d - b.d);
-  const red = hits.some(fromGround);
   const stale = freshLevels.includes('bad');
-  return { light: red ? 'red' : 'yellow', hits: hits.sort((a, b) => fromGround(b) - fromGround(a)), near, stale };
+  return { light: hits.some(blocks) ? 'red' : 'yellow', hits: hits.sort((a, b) => blocks(b) - blocks(a)), near, soon, stale };
 }
 
 // ---------- 日出日落（自己算，離線也有；跟官方時刻差一分鐘左右） ----------

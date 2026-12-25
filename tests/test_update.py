@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import sys
 import tempfile
+import urllib.parse
 import unittest
 from pathlib import Path
 
@@ -37,23 +38,53 @@ CIRCLE = "Circle, radius 5KM, centre 242953N 1210417E."
 AREAS = [area("RCR1", SQUARE), area("RCR2", CIRCLE), area("RCR3", CIRCLE), area("RCR4", CIRCLE)]
 
 
-def ring(cx, cy, r, n):
-    return " ".join(f"{x},{y},0" for x, y in (air._dest((cx, cy), 360 * i / n, r) for i in [*range(n), 0]))
+def square(x, y, d=0.01):
+    return {"type": "Polygon", "coordinates": [[[x, y], [x + d, y], [x + d, y + d], [x, y + d], [x, y]]]}
 
 
-def kml(outer=9000):
-    pm = lambda shape, c: f"<Placemark><{shape}><coordinates>{c}</coordinates></{shape}></Placemark>"
-    return f"""<kml><Folder><name>機場四周禁止UAS範圍</name><Document><name>測試機場</name>
-      {pm('Polygon', ring(121, 24, outer, 40))}{pm('Polygon', ring(121, 24, 4000, 40))}</Document></Folder>
-      <Folder><name>直昇機場</name><Document><name>測試直昇機場</name>{pm('LineString', ring(121, 23, 1000, 72))}
-      {pm('LineString', ring(121, 23, 50, 99))}</Document></Folder></kml>""".encode()
+def row(name, sort=1, color="紅區", **more):
+    p = {"空域名稱": name, "空域類型": sort, "限制區": color, "空域說明": f"{name}禁止飛航", "主管機關名稱": "測試縣政府",
+         "會商機關名稱": "", "聯絡方式": "承辦人王小明 02-1234-5678 分機12、0912-345-678、ab@test.gov.tw",
+         "有效日期起": "113/1/1", "有效日期迄": "999/12/31", **more}
+    return p
+
+
+class Gis:
+    """假的民航局圖台：照官方的分頁和筆數回答"""
+    def __init__(self):
+        county = [(row(f"縣{i}"), square(120.5 + i % 40 * 0.02, 23 + i // 40 * 0.02)) for i in range(1000)]
+        air_ = [(row(f"機場{i}", 4), square(121, 24 + i * 0.05)) for i in range(10)]
+        a200 = [(row(f"機場{i}200呎", 5, "黃區"), square(121.2, 24 + i * 0.05)) for i in range(10)]
+        rcr = [(row("限航區RCR1", 6), square(122, 22))]
+        self.layers = {
+            "UAV_fs/FeatureServer/3": county + air_ + a200 + rcr,
+            "Temporary_Area/FeatureServer/19": [(row("縣0"), square(120.5, 23)), (row("跨年晚會", 2, 有效日期起="115/12/31", 有效日期迄="2027/1/1"), square(121.5, 25))],
+            "Commercial_Port_fs/FeatureServer/4": [({"name": "商港-測試港", "條件": "管制飛行區域", "說明": "管制", "管理_及會商_機關": "港務公司",
+                                                    "管理_及會商_機關聯絡方式": "07-5612311"}, square(120.2, 22.6))],
+            "National_Park_fs/FeatureServer/0": [({"name_full": "測試國家公園", "相關規": "https://www.ktnp.gov.tw/x"}, square(120.8, 22))],
+        }
+        self.edited = dt.datetime(2026, 12, 24, 10, tzinfo=air.TW)
+        self.short = 0     # 故意少給幾筆
+
+    def __call__(self, url):
+        layer, q = url[len(air.GIS):].split("/query?")
+        q = dict(urllib.parse.parse_qsl(q))
+        if layer == "NFZ/FeatureServer/0":
+            return json.dumps({"features": [{"attributes": {"d": self.edited.timestamp() * 1000}}]}).encode()
+        rows = self.layers[layer]
+        if q.get("returnCountOnly"):
+            return json.dumps({"count": len(rows)}).encode()
+        o, n = int(q["resultOffset"]), int(q["resultRecordCount"])
+        page = [{"type": "Feature", "properties": {**p, "objectid": i}, "geometry": g}
+                for i, (p, g) in enumerate(rows) if o <= i < o + n]
+        return json.dumps({"type": "FeatureCollection", "features": page[:len(page) - self.short]}, ensure_ascii=False).encode()
 
 
 class Site:
     """假的民航局網站"""
     def __init__(self):
-        self.index, self.enr, self.kml = index("2026-12-24", ["2027-01-21"]), {}, kml()
-        self.kml_day, self.att, self.down = "2024/04/10", "1", False
+        self.index, self.enr, self.gis = index("2026-12-24", ["2027-01-21"]), {}, Gis()
+        self.down = self.gis_down = False
         self.log = []
 
     def __call__(self, url):
@@ -64,9 +95,11 @@ class Site:
             return self.index.encode()
         if "ENR" in url:
             return next((v for k, v in self.enr.items() if k in url), enr(AREAS)).encode()
-        if url == air.KML_PAGE:
-            return f'<a href="../FileAtt.ashx?lang=1&id={self.att}" title="圖資.kml">x</a>最後更新日期：<b>{self.kml_day}</b>'.encode()
-        return self.kml
+        if url.startswith(air.GIS):
+            if self.gis_down:
+                raise OSError("HTTP Error 503")
+            return self.gis(url)
+        raise AssertionError(url)
 
 
 class UpdateTest(unittest.TestCase):
@@ -84,9 +117,9 @@ class UpdateTest(unittest.TestCase):
     def test_first_run_keeps_current_and_next(self):
         s = self.run_update()
         self.assertIsNone(s["restricted"]["error"])
-        self.assertIsNone(s["aerodrome"]["error"])
+        self.assertIsNone(s["zones"]["error"])
         self.assertEqual(self.days(s["restricted"]), ["2026-12-24", "2027-01-21"])
-        self.assertEqual(self.days(s["aerodrome"]), ["2024-04-10"])
+        self.assertEqual(self.days(s["zones"]), ["2026-12-24"])
 
     def test_network_down_keeps_old_data_and_date(self):
         ok = self.run_update()["restricted"]["last_ok"]
@@ -111,9 +144,9 @@ class UpdateTest(unittest.TestCase):
                 self.assertEqual(f.read_bytes(), before)
 
     def test_one_source_failing_does_not_block_other(self):
-        self.site.kml = b"<kml></kml>"
+        self.site.gis_down = True
         s = self.run_update()
-        self.assertTrue(s["aerodrome"]["error"])
+        self.assertTrue(s["zones"]["error"])
         self.assertIsNone(s["restricted"]["error"])
 
     def test_changes_and_retention(self):
@@ -143,15 +176,71 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual([f["properties"]["id"] for f in geo["features"]], ["RCR7-1", "RCR7-2", "RCR2"])
         self.assertEqual({f["properties"]["kind"] for f in geo["features"]}, {"restricted"})
 
-    def test_new_kml_replaces_and_same_kml_is_not_downloaded_again(self):
+    def zones(self, day="2026-12-25"):
+        s = self.run_update(day)["zones"]
+        geo = json.loads((self.dir / s["versions"][-1]["file"]).read_text(encoding="utf-8"))
+        return s, {f["properties"]["id"]: f["properties"] for f in geo["features"]}
+
+    def test_official_map_layers(self):
+        s, z = self.zones()
+        self.assertIsNone(s["error"])
+        kinds = {}
+        for p in z.values():
+            kinds[p["kind"]] = kinds.get(p["kind"], 0) + 1
+        self.assertEqual(kinds, {"county": 1001, "airport": 10, "airport200": 10, "port": 1, "park": 1})
+        self.assertNotIn("限航區RCR1", z)                 # 限航區用飛航指南的
+        p = z["縣3"]
+        self.assertEqual((p["color"], p["lower"], p["agency"]), ("red", "SFC", "測試縣政府"))
+        self.assertEqual(p["phones"], ["02-1234-5678 分機12"])  # 手機、信箱、姓名都不收
+        self.assertNotIn("王小明", json.dumps(z, ensure_ascii=False))
+        self.assertEqual((p["start"], p["end"]), ("2024-01-01", None))
+        self.assertEqual((z["跨年晚會"]["start"], z["跨年晚會"]["end"]), ("2026-12-31", "2027-01-01"))
+        self.assertEqual((z["機場0200呎"]["lower"], z["機場0200呎"]["color"]), ("200 FT", "yellow"))
+        self.assertEqual(z["商港-測試港"]["color"], "yellow")
+        self.assertEqual(z["測試國家公園"]["link"], "")    # 連不到的網站不給
+
+    def test_dates(self):
+        for raw, want in (("115/12/31", "2026-12-31"), ("2027/1/1", "2027-01-01"), ("999/12/31", None),
+                          ("", None), (None, None), ("115/2/30", None), ("2026-03-04 ", "2026-03-04")):
+            self.assertEqual(air.tidy_date(raw), want, raw)
+
+    def test_incomplete_download_is_rejected(self):
+        s, _ = self.zones()
+        f = self.dir / s["versions"][0]["file"]
+        before = f.read_bytes()
+        self.site.gis.short = 3
+        s = self.run_update("2026-12-26")["zones"]
+        self.assertIn("筆", s["error"])
+        self.assertEqual(f.read_bytes(), before)
+
+    def test_changes_are_logged(self):
+        self.zones()
+        rows = self.site.gis.layers["UAV_fs/FeatureServer/3"]
+        rows[5] = (row("縣5", color="黃區"), rows[5][1])
+        rows.append((row("新的禁飛區"), square(121.9, 23)))
+        self.site.gis.edited += dt.timedelta(days=2)
+        s, z = self.zones("2026-12-27")
+        self.assertEqual(s["versions"][-1]["effective"], "2026-12-26")
+        self.assertEqual(s["log"][0]["changes"], ["新增 新的禁飛區", "縣5 的管制有變"])
+        self.assertEqual(len(s["versions"]), 2)           # 上一版留著可以回退
+        self.zones("2026-12-28")
+        self.assertEqual(len(self.run_update("2026-12-28")["zones"]["log"]), 1)   # 沒變就不記
+
+    def test_old_airport_file_is_removed_only_after_new_source_works(self):
+        old = self.dir / "機場與直升機場_2024-04-10.geojson"
+        kml = self.dir / "民航局_無人機禁限航圖資_2024-04-10.kml"
+        self.dir.mkdir(exist_ok=True)
+        for f in (old, kml):
+            f.write_text("{}", encoding="utf-8")
+        (self.dir / "status.json").write_text(json.dumps({"sources": {"aerodrome": {"versions": [
+            {"file": old.name, "effective": "2024-04-10"}]}}}), encoding="utf-8")
+        self.site.gis_down = True
         self.run_update()
-        n = len(self.site.log)
-        self.run_update()
-        self.assertFalse(any(u.startswith(air.KML_FILE) for u in self.site.log[n:]))
-        self.site.kml_day, self.site.att, self.site.kml = "2027/02/01", "2", kml(9500)
-        s = self.run_update("2027-02-02")["aerodrome"]
-        self.assertEqual(self.days(s), ["2024-04-10", "2027-02-01"])
-        self.assertIn("測試機場（200 呎） 的範圍有變", s["versions"][1]["changes"])
+        self.assertTrue(old.exists() and kml.exists())
+        self.site.gis_down = False
+        s = self.run_update("2026-12-26")
+        self.assertFalse(old.exists() or kml.exists())
+        self.assertNotIn("aerodrome", s)
 
     def test_schedule(self):
         s = {"sources": self.run_update()}

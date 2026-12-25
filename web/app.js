@@ -1,13 +1,16 @@
-import { between, daylight, FORT_M, freshness, judge, judgeWeather, LATER_H, overall, parseCoords, twDate, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
+import { between, blocks, daylight, FORT_M, freshness, judge, judgeWeather, LATER_H, overall, parseCoords, twDate, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
-const LABEL = { restricted: '限航區', aerodrome: '機場與直升機場' };
-const DATEWORD = { restricted: '生效', aerodrome: '檔案日期' };
+const LABEL = { zones: '禁飛區、機場、商港、國家公園', restricted: '限航區' };
+const DATEWORD = { zones: '官方圖台更新', restricted: '生效' };
+// 縣市的短期禁飛（跨年、活動）常常變，太久沒更新就不能當準；限航區照飛航指南週期
+const LIMITS = { zones: { warn: 2, bad: 7 }, restricted: {} };
+const NPS = 'https://www.nps.gov.tw/';
 const OFFICIAL = 'https://dronegis.caa.gov.tw/portal/apps/webappviewer/index.html?id=807bd21438ba4208b4a7e28569fe41aa';
 
 let status = null, state = { fresh: {}, features: [] }, here = null, today = twDate();
-let map = null, zones = null, pin = null;
+let map = null, zones = null, pin = null, paper = null;
 
 const when = iso => iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '還沒有';
 
@@ -37,10 +40,9 @@ async function apply(offline) {
   // 可能同時有兩次重讀，先各自算好，只讓最後一次上畫面
   const mine = ++round, fresh = {}, features = [];
   await loadFixed();
-  features.push(...parks ?? []);
   for (const key of Object.keys(LABEL)) {
     const src = status?.sources?.[key];
-    fresh[key] = freshness(src);
+    fresh[key] = freshness(src, undefined, LIMITS[key]);
     // 連還沒生效的下一版也先抓，手機離線時到了生效日照樣能換版
     const files = (src?.versions ?? []).filter(v => v.effective >= (fresh[key].active?.effective ?? ''));
     await Promise.all(files.map(async v => {
@@ -52,6 +54,8 @@ async function apply(offline) {
       }
     }));
   }
+  // 民航局圖台的國家公園讀不到時，改用跟程式一起放的範圍檔
+  if (!features.some(f => f.properties.kind === 'park')) features.push(...parks ?? []);
   if (mine !== round) return;
   today = twDate(); state = { fresh, features };
   renderDates(offline); renderZones(); renderVerdict();
@@ -62,9 +66,9 @@ function renderDates(offline) {
   const { fresh } = state;
   const levels = Object.values(fresh).map(f => f.level);
   const worst = levels.includes('bad') ? 'bad' : levels.includes('warn') ? 'warn' : 'ok';
-  const r = fresh.restricted.active?.effective, a = fresh.aerodrome.active?.effective;
+  const r = fresh.restricted.active?.effective, z = fresh.zones.active?.effective;
   $('stamp').dataset.level = worst;
-  $('stamp').replaceChildren(...[{ ok: '圖資日期', warn: '圖資要注意', bad: '圖資不能當準' }[worst], `限航區 ${r ?? '沒有'}`, `機場 ${a ?? '沒有'}`].map(t => el('span', t)));
+  $('stamp').replaceChildren(...[{ ok: '圖資日期', warn: '圖資要注意', bad: '圖資不能當準' }[worst], `禁飛區 ${z ?? '沒有'}`, `限航區 ${r ?? '沒有'}`].map(t => el('span', t)));
   if (status) $('sync').textContent = offline ? '現在離線，用的是這台裝置裡存的圖資。' : '每天自動檢查一次，有新版會自己換上。';
 
   $('sources').replaceChildren(...Object.keys(LABEL).map(key => {
@@ -79,39 +83,59 @@ function renderDates(offline) {
       const diff = !got ? '還沒抓到' : got.changes?.length ? `會變動：${got.changes.join('、')}` : got.changes ? '內容跟這版一樣' : '已經先抓好';
       box.append(el('p', `下一版 ${n.effective} 生效，${diff}`));
     }
-    if (key === 'aerodrome' && f.level === 'ok') box.append(el('p', '民航局網站目前就是提供這一版。'));
+    if (key === 'zones') box.append(el('p', f.active ? `共 ${f.active.count} 塊。資料：交通部民用航空局無人機圖台（政府開放資料）。` : '還沒抓到，請看官方圖台。'));
+    if (key === 'restricted') box.append(el('p', '用民航局飛航指南公布的範圍，比圖台上畫的細。'));
+    if (src.log?.length) {
+      const d = el('details');
+      d.append(el('summary', '最近的變動'), ...src.log.slice(0, 10).map(x => el('p', `${x.date}：${x.changes.slice(0, 6).join('、')}${x.total > 6 ? `…共 ${x.total} 項` : ''}`)));
+      box.append(d);
+    }
     box.append(el('p', `上次檢查成功：${when(src.last_ok)}`));
     if (src.error) box.append(el('p', `最近一次（${when(src.last_try)}）沒成功：${src.error}`));
     return box;
   }));
   const k = el('div', '', { className: 'src' });
-  k.append(el('h3', '國家公園'), el('p', parks ? `${parks.length} 座，照各園最近一次公告的範圍（最新 ${Math.max(...parks.map(p => p.properties.year))} 年、最早 ${Math.min(...parks.map(p => p.properties.year))} 年）。資料：內政部國家公園署。` : '範圍檔讀不到，請自己確認是不是在國家公園裡。'));
   k.append(el('h3', '要塞堡壘'), el('p', forts ? `${forts.points.length} 處。${forts.note}` : '清單讀不到，請自己確認附近有沒有要塞堡壘。'));
+  k.append(el('p', '國家公園用民航局圖台的範圍；讀不到時改用內政部國家公園署的範圍檔' + (parks ? `（${parks.length} 座）。` : '。')));
   $('sources').append(k);
-  const c = el('div', '', { className: 'src' });
-  c.append(el('h3', '縣市公告的禁飛區'), el('div', '這裡沒有，要看官方圖台', { className: 'state' }));
-  c.lastChild.dataset.level = 'warn';
-  c.append(el('p', '目前還沒接進來，每次都要點進官方圖台確認。'));
-  $('sources').append(c);
 }
 
 // ---- 燈號 ----
-const KIND = { prohibited: '禁航區', restricted: '限航區', danger: '危險區', airport: '機場禁飛範圍', airport200: '機場外圍', heliport: '直升機場周圍', park: '國家公園' };
-const title = p => `${KIND[p.kind]}：${p.name && p.id !== p.name && !p.kind.startsWith('airport') ? `${p.id} ${p.name}` : p.name || p.id}`;
+const KIND = { prohibited: '禁航區', restricted: '限航區', danger: '危險區', airport: '機場禁飛範圍', airport200: '機場外圍', heliport: '直升機場周圍', park: '國家公園', county: '縣市禁飛區', port: '商港' };
+const AIP = ['prohibited', 'restricted', 'danger'];
+const title = p => `${KIND[p.kind]}：${AIP.includes(p.kind) && p.name && p.id !== p.name ? `${p.id} ${p.name}` : p.name || p.id}`;
+const span = p => p.start || p.end ? `${p.start ?? '（沒寫）'} 到 ${p.end ?? '沒有期限'}` : '';
+
+// 每一區的官方備註：管制說明、有效期間、主管機關、會商機關、公務電話
+function notes(p) {
+  const d = el('details'), rows = [];
+  if (p.remarks && p.remarks !== p.name) rows.push(el('p', p.remarks + (/UTC/.test(p.remarks) ? '\n（UTC 時間加 8 小時就是臺灣時間）' : '')));
+  if (span(p)) rows.push(el('p', `有效期間：${span(p)}`));
+  if (p.agency) rows.push(el('p', `主管機關：${p.agency}`));
+  if (p.consult && p.consult !== p.agency) rows.push(el('p', `會商機關：${p.consult}`));
+  if (p.phones?.length) {
+    const t = el('p', '電話：');
+    p.phones.forEach((n, i) => t.append(i ? '、' : '', el('a', n, { href: 'tel:' + n.replace(/[^\d#]/g, '').replace('#', ',') })));
+    rows.push(t);
+  }
+  if (!rows.length) return null;
+  d.append(el('summary', p.kind.startsWith('airport') || AIP.includes(p.kind) ? '管理單位和時段' : '官方說明、主管機關和電話'), ...rows);
+  return d;
+}
+
 function reason(f) {
   const p = f.properties, li = el('li');
   if (p.kind === 'park') {
-    li.append(el('strong', `在${p.name}裡`), el('p', '空拍要另外向管理處申請，跟民航局的規定分開算。'), el('a', '到主管機關網站看怎麼申請', { href: p.link, target: '_blank', rel: 'noopener' }));
+    const link = p.link || parks?.find(x => x.properties.name === p.name)?.properties.link || NPS;
+    li.append(el('strong', `在${p.name}裡`), el('p', '空拍要另外向管理處申請，跟民航局的規定分開算。'), el('a', '到主管機關網站看怎麼申請', { href: link, target: '_blank', rel: 'noopener' }));
     return li;
   }
   li.append(el('strong', title(p)));
-  const ground = ['SFC', 'GND'].includes(p.lower);
-  li.append(el('p', p.kind === 'airport200' ? '離地 200 呎（約 60 公尺）以上禁飛。' : ground ? '從地面起就禁飛，沒核准不能飛。' : `管制從 ${p.lower} 開始，往上到 ${p.upper}。`));
-  if (p.remarks) {
-    const d = el('details');
-    d.append(el('summary', '管理單位和時段'), el('p', p.remarks + (/UTC/.test(p.remarks) ? '\n（UTC 時間加 8 小時就是臺灣時間）' : '')));
-    li.append(d);
-  }
+  li.append(el('p', p.kind === 'airport200' ? '離地 200 呎（約 60 公尺）以上禁飛。'
+    : p.color === 'yellow' ? '有條件限制，照下面的官方說明做；看不懂就先打電話問主管機關。'
+    : ['SFC', 'GND'].includes(p.lower) ? '從地面起就禁飛，沒核准不能飛。' : `管制從 ${p.lower} 開始，往上到 ${p.upper}。`));
+  if (p.end && p.end < today) li.append(el('p', `官方寫的期限（${p.end}）已經過了，但圖台上還列著，先當作還有效，有疑問請問主管機關。`));
+  const n = notes(p); if (n) li.append(n);
   return li;
 }
 
@@ -221,10 +245,10 @@ let shown = '';
 function renderVerdict() {
   if (!here) return;
   const { fresh, features } = state;
-  const v = judge([here.lng, here.lat], features, Object.values(fresh).map(f => f.level), here.accuracy ?? 0);
+  const v = judge([here.lng, here.lat], features, Object.values(fresh).map(f => f.level), here.accuracy ?? 0, twDate());
   const { limit } = limitNow(), w = judgeWeather(wx?.data, limit), sun = daylight(here.lat, here.lng), sky = skyReasons(w, sun, limit);
   const light = overall(v.light, sun.level, w.level);
-  const heading = v.light === 'red' ? '這裡不能直接飛' : sun.level === 'red' ? '現在天黑，不能飛' : w.wind === 'red' ? '風太大，現在別飛' : v.stale ? '圖資不能當準，先別靠這個結果' : v.hits.length ? (v.hits.some(f => f.properties.kind !== 'park') ? '這裡有高度限制' : '這裡要另外申請') : v.near.length ? '旁邊就是管制範圍' : !w.known ? (wx?.loading && !wx.data ? '氣象讀取中…' : '氣象還沒確認') : w.wind === 'yellow' ? '風偏大，要小心' : sun.level === 'yellow' ? '快日落了' : '還差一步：看官方圖台';
+  const heading = v.light === 'red' ? '這裡不能直接飛' : sun.level === 'red' ? '現在天黑，不能飛' : w.wind === 'red' ? '風太大，現在別飛' : v.stale ? '圖資不能當準，先別靠這個結果' : v.hits.length ? (v.hits.some(f => f.properties.kind === 'airport200' || (AIP.includes(f.properties.kind) && !blocks(f))) ? '這裡有高度限制' : v.hits.some(f => f.properties.kind !== 'park') ? '這裡有條件限制' : '這裡要另外申請') : v.near.length ? '旁邊就是管制範圍' : !w.known ? (wx?.loading && !wx.data ? '氣象讀取中…' : '氣象還沒確認') : w.wind === 'yellow' ? '風偏大，要小心' : sun.level === 'yellow' ? '快日落了' : '還差一步：看官方圖台';
   const where = `${here.lat.toFixed(5)}, ${here.lng.toFixed(5)}` + (here.accuracy ? `（定位誤差約 ${Math.round(here.accuracy)} 公尺）` : '（手動選的位置）');
   const items = v.hits.map(reason);
   if (v.stale) items.unshift(el('li', Object.entries(fresh).filter(([, f]) => f.level === 'bad').map(([k, f]) => `${LABEL[k]}：${f.text}`).join('；')));
@@ -234,10 +258,16 @@ function renderVerdict() {
     li.append(el('strong', `約 ${(fort.d / 1000).toFixed(1)} 公里外是要塞堡壘：${fort.name}`), el('p', '國防部公告的要塞堡壘附近，沒經過許可就拍攝、測量有刑責。這裡標的位置只是大概，實際範圍要先問國防部。'));
     items.push(li);
   }
-  for (const n of v.near.slice(0, 3)) items.push(el('li', n.d <= Math.max(here.accuracy ?? 0, 10)
+  for (const f of v.soon) {
+    const li = el('li'), n = notes(f.properties);
+    li.append(el('strong', `${title(f.properties)}`), el('p', `${span(f.properties)} 會禁飛，那段時間別在這裡飛。`));
+    if (n) li.append(n);
+    items.push(li);
+  }
+  for (const n of v.near.filter(n => n.f.properties.kind !== 'park').slice(0, 3)) items.push(el('li', n.d <= Math.max(here.accuracy ?? 0, 10)
     ? `你就在邊界上：${title(n.f.properties)}。定位有誤差，請當成已經在範圍裡。`
     : `${Math.round(n.d / 10) * 10} 公尺外就是${title(n.f.properties)}，別飛過去。`));
-  if (!v.hits.length && !v.stale) items.push(el('li', `沒有碰到限航區、機場、直升機場${parks ? '或國家公園' : ''}。縣市公告的禁飛區不在圖資裡，要點下面的按鈕確認。`));
+  if (!v.hits.length && !v.stale) items.push(el('li', '沒有碰到民航局圖台上的禁飛區、限航區、機場、商港或國家公園。圖資一天更新一次，起飛前還是點下面的按鈕對一下官方圖台。'));
   // 會擋下來的排最前面，其他接在空域後面
   const line = ([lv, t]) => el('li', t, { className: lv });
   items.unshift(...sky.filter(r => r[0] === 'red').map(line)); items.push(...sky.filter(r => r[0] !== 'red').map(line));
@@ -266,6 +296,8 @@ const LAYERS = [
   { id: 'restricted', name: '限航區', color: '#7b2d8e', kinds: ['restricted', 'prohibited', 'danger'] },
   { id: 'airport', name: '機場', color: '#b3201b', kinds: ['airport', 'heliport'] },
   { id: 'airport200', name: '機場外圍', color: '#c98200', kinds: ['airport200'] },
+  { id: 'county', name: '縣市禁飛區', color: '#d0342c', kinds: ['county'] },
+  { id: 'port', name: '商港', color: '#1f5fa8', kinds: ['port'] },
   { id: 'park', name: '國家公園', color: '#3d7a1f', kinds: ['park'] },
   { id: 'fort', name: '要塞堡壘', color: '#1d4f5c', kinds: [] },
 ];
@@ -284,11 +316,13 @@ function renderZones() {
   if (!map) return;
   zones?.remove(); zones = L.layerGroup();
   // 大塊的先畫，小塊的疊上面
-  for (const id of ['park', 'airport200', 'restricted', 'airport']) {
+  for (const id of ['park', 'county', 'port', 'airport200', 'restricted', 'airport']) {
     const l = LAYERS.find(x => x.id === id);
     if (hidden.has(id)) continue;
-    L.geoJSON(state.features.filter(f => l.kinds.includes(f.properties.kind)), { interactive: false,
-      style: { color: l.color, weight: 1.5, fillOpacity: id === 'park' || id === 'airport200' ? .12 : .25 } }).addTo(zones);
+    // 黃區（有條件）畫黃色；五千多塊用 canvas 畫，手機才跑得動
+    L.geoJSON(state.features.filter(f => l.kinds.includes(f.properties.kind)), { interactive: false, renderer: paper,
+      style: f => ({ color: f.properties.color === 'yellow' && id !== 'park' ? '#d99a00' : l.color, weight: id === 'county' ? 1 : 1.5,
+        fillOpacity: id === 'park' || id === 'airport200' ? .12 : .25 }) }).addTo(zones);
   }
   if (!hidden.has('fort')) for (const p of forts?.points ?? []) {
     L.circle([p.lat, p.lng], { radius: FORT_M, interactive: false, color: '#1d4f5c', weight: 1, dashArray: '5 5', fillOpacity: .06 }).addTo(zones);
@@ -326,6 +360,7 @@ function startMap() {
   const base = [tile('EMAP', 19), tile('PHOTO2', 19)];
   let photo = 0;
   map = L.map('map').setView([23.7, 121], 7);
+  paper = L.canvas({ padding: .5 });
   base[0].addTo(map);
   map.attributionControl.setPrefix('Leaflet');
   map.on('click', e => setHere(e.latlng.lat, e.latlng.lng));

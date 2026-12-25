@@ -1,7 +1,7 @@
 // node --test tests/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, between, daylight, freshness, judge, judgeWeather, overall, parseCoords, sunTimes, twDate } from '../web/logic.js';
+import { activeVersion, between, blocks, daylight, freshness, judge, judgeWeather, overall, parseCoords, sunTimes, twDate } from '../web/logic.js';
 
 const at = s => new Date(s + '+08:00');
 const src = (o = {}) => ({
@@ -94,7 +94,7 @@ test('雨、打雷、能見度、合併燈號', () => {
 
 test('多片、有洞的範圍', () => {
   const sq = (x, y, r) => [[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r], [x - r, y - r]];
-  const F = [{ properties: { kind: 'park' }, geometry: { type: 'MultiPolygon', coordinates: [[sq(121, 24, .1), sq(121, 24, .05)], [sq(122, 24, .1)]] } }];
+  const F = [{ properties: { kind: 'county', lower: 'SFC', color: 'yellow' }, geometry: { type: 'MultiPolygon', coordinates: [[sq(121, 24, .1), sq(121, 24, .05)], [sq(122, 24, .1)]] } }];
   const hit = (x, y) => judge([x, y], F, ['ok']).hits.length;
   assert.deepEqual([hit(121.08, 24), hit(121, 24), hit(122, 24), hit(121.5, 24)], [1, 0, 1, 0]);
   assert.equal(judge([121.08, 24], F, ['ok']).light, 'yellow');
@@ -106,4 +106,33 @@ test('貼座標', () => {
     assert.deepEqual(parseCoords(t), { lat: 24.137, lng: 121.276 }, t);
   for (const t of ['武嶺', '信義路五段7號', '35.6, 139.7', '24.137', '中山路 24 121 號']) assert.equal(parseCoords(t), null, t);
   assert.ok(Math.abs(between({ lat: 24, lng: 121 }, { lat: 24, lng: 121.01 }) - 1017) < 3);
+});
+
+test('紅區、黃區、還沒開始的活動', () => {
+  const sq = x => ({ type: 'Polygon', coordinates: [[[x, 24], [x + .1, 24], [x + .1, 24.1], [x, 24.1], [x, 24]]] });
+  const z = (x, p) => ({ properties: { kind: 'county', lower: 'SFC', color: 'red', ...p }, geometry: sq(x) });
+  const F = [z(121), z(122, { color: 'yellow' }), z(123, { start: '2026-12-31', end: '2027-01-01' }), z(124, { kind: 'park', color: 'yellow' }), z(125, { kind: 'port', color: 'yellow' })];
+  const at = (x, day = '2026-12-25') => judge([x + .05, 24.05], F, ['ok'], 0, day);
+  assert.equal(at(121).light, 'red');
+  assert.deepEqual([at(122).light, at(124).light, at(125).light], ['yellow', 'yellow', 'yellow']);
+  assert.deepEqual([at(123).light, at(123).hits.length, at(123).soon.length], ['yellow', 0, 1]);
+  assert.equal(at(123, '2026-12-31').light, 'red');
+  assert.equal(at(123, '2027-01-05').light, 'red');   // 過期但官方還列著，照擋
+  assert.equal(blocks({ properties: { kind: 'airport200', lower: '200 FT', color: 'yellow' } }), false);
+});
+
+test('每個來源可以有自己的過期天數', () => {
+  const src = { versions: [{ effective: '2026-12-01' }], last_ok: '2026-12-20T09:00:00+08:00' };
+  const now = new Date('2026-12-25T09:00:00+08:00');
+  assert.equal(freshness(src, now).level, 'warn');
+  assert.equal(freshness(src, now, { warn: 2, bad: 4 }).level, 'bad');
+});
+
+test('五千多塊也算得快', () => {
+  const F = Array.from({ length: 6000 }, (_, i) => ({ properties: { kind: 'county', lower: 'SFC', color: 'red' },
+    geometry: { type: 'Polygon', coordinates: [Array.from({ length: 41 }, (_, k) => [120 + i % 80 * .03 + .01 * Math.cos(k * Math.PI / 20), 22 + Math.floor(i / 80) * .05 + .01 * Math.sin(k * Math.PI / 20)])] } }));
+  judge([121, 23], F, ['ok']);
+  const t = performance.now();
+  for (let i = 0; i < 20; i++) judge([120 + i * .1, 23 + i * .05], F, ['ok']);
+  assert.ok((performance.now() - t) / 20 < 15, `${((performance.now() - t) / 20).toFixed(1)} ms`);
 });
