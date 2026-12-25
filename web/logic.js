@@ -166,3 +166,39 @@ export function judgeWeather(wx, limit, now = new Date()) {
 
 // 三種結果合在一起取最嚴的；這裡永遠不會給綠燈
 export const overall = (...levels) => levels.includes('red') ? 'red' : 'yellow';
+
+// ---------- 氣象：手機直接問 Open-Meteo（免費版限非商業用途，CC BY 4.0） ----------
+const WX = { gust: 'wind_gusts_10m', wind10: 'wind_speed_10m', wind80: 'wind_speed_80m', wind120: 'wind_speed_120m',
+  dir: 'wind_direction_10m', rain: 'precipitation', pop: 'precipitation_probability', code: 'weather_code',
+  vis: 'visibility', temp: 'temperature_2m' };
+const WX_NOW = ['gust', 'wind10', 'dir', 'rain', 'code', 'temp'];
+
+// 座標只送到小數兩位（約 1 公里）：預報本來就沒那麼細，也不必把確切起飛點交出去
+export function weatherURL(lat, lng) {
+  if (!(Number.isFinite(lat) && Number.isFinite(lng) && lat >= 10 && lat <= 27 && lng >= 114 && lng <= 123)) return null;
+  return 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams({
+    latitude: lat.toFixed(2), longitude: lng.toFixed(2), timezone: 'Asia/Taipei', timeformat: 'unixtime',
+    wind_speed_unit: 'ms', forecast_days: 3, current: WX_NOW.map(k => WX[k]).join(','), hourly: Object.values(WX).join(',') });
+}
+
+const num = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+// 單位不對或整份缺風的資料寧可不要；單一格沒數字就留 null，畫面會說「沒有資料」
+// fetched：真正抓下來的時間（離線時拿出存著的那份，才不會被當成新的）
+export function tidyWeather(raw, now = Date.now(), fetched = now) {
+  const u = raw?.hourly_units ?? {}, h = raw?.hourly ?? {};
+  if (['gust', 'wind10', 'wind80', 'wind120'].some(k => u[WX[k]] !== 'm/s') || raw?.current_units?.[WX.gust] !== 'm/s') throw new Error('風速單位不對');
+  const rows = (h.time ?? []).map((t, i) => ({ t, ...Object.fromEntries(Object.entries(WX).map(([k, v]) => [k, num(h[v]?.[i])])) }))
+    .filter(r => r.t > now / 1000 - 3600).slice(0, 26);
+  if (rows.length < 12 || rows.every(r => r.gust === null)) throw new Error('預報不完整');
+  const cur = raw.current ?? {};
+  return { fetched: new Date(fetched).toISOString(), now: { t: cur.time, ...Object.fromEntries(WX_NOW.map(k => [k, num(cur[WX[k]])])) }, hours: rows };
+}
+
+// ---------- 地名：手機直接問 OpenStreetMap 的 Nominatim（規定一秒最多一次、註明出處） ----------
+export const searchText = text => text.split(/\s+/).filter(Boolean).join(' ').slice(0, 80);
+export const searchURL = text => 'https://nominatim.openstreetmap.org/search?' +
+  new URLSearchParams({ q: searchText(text), format: 'jsonv2', limit: 6, countrycodes: 'tw', 'accept-language': 'zh-TW' });
+export const placeRows = rows => (Array.isArray(rows) ? rows : [])
+  .map(r => ({ name: r.name || String(r.display_name ?? '').split(',')[0], where: r.display_name ?? '', lat: +r.lat, lng: +r.lon }))
+  .filter(r => Number.isFinite(r.lat) && Number.isFinite(r.lng));

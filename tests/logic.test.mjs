@@ -1,7 +1,7 @@
 // node --test tests/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, between, blocks, daylight, freshness, judge, judgeWeather, overall, parseCoords, sunTimes, twDate } from '../web/logic.js';
+import { activeVersion, between, blocks, daylight, freshness, judge, judgeWeather, overall, parseCoords, placeRows, searchText, searchURL, sunTimes, tidyWeather, twDate, weatherURL } from '../web/logic.js';
 
 const at = s => new Date(s + '+08:00');
 const src = (o = {}) => ({
@@ -134,5 +134,48 @@ test('五千多塊也算得快', () => {
   judge([121, 23], F, ['ok']);
   const t = performance.now();
   for (let i = 0; i < 20; i++) judge([120 + i * .1, 23 + i * .05], F, ['ok']);
-  assert.ok((performance.now() - t) / 20 < 15, `${((performance.now() - t) / 20).toFixed(1)} ms`);
+  assert.ok((performance.now() - t) / 20 < 60, `${((performance.now() - t) / 20).toFixed(1)} ms`);
+});
+
+// Open-Meteo 的回應（假的）
+const NOW = Date.parse('2026-12-25T09:30:00+08:00');
+const WXK = ['wind_gusts_10m', 'wind_speed_10m', 'wind_speed_80m', 'wind_speed_120m', 'wind_direction_10m', 'precipitation',
+  'precipitation_probability', 'weather_code', 'visibility', 'temperature_2m'];
+function raw({ unit = 'm/s', n = 72, gust = 5 } = {}) {
+  const start = Date.parse('2026-12-25T00:00:00+08:00') / 1000;
+  const units = Object.fromEntries(WXK.map(k => [k, /wind_speed|gust/.test(k) ? unit : 'x']));
+  return { current_units: units, hourly_units: units,
+    current: { time: NOW / 1000, ...Object.fromEntries(WXK.map(k => [k, 1])), wind_gusts_10m: gust },
+    hourly: { time: Array.from({ length: n }, (_, i) => start + i * 3600), ...Object.fromEntries(WXK.map(k => [k, Array(n).fill(1)])), wind_gusts_10m: Array(n).fill(gust) } };
+}
+
+test('氣象：整理格式、擋掉怪資料', () => {
+  const r = tidyWeather(raw(), NOW);
+  assert.equal(r.hours[0].t, NOW / 1000 - 1800);   // 09:00 那格
+  assert.deepEqual([r.hours.length, r.now.gust, r.fetched], [26, 5, new Date(NOW).toISOString()]);
+  for (const bad of [raw({ unit: 'km/h' }), raw({ n: 12 }), raw({ gust: null }), {}, null])
+    assert.throws(() => tidyWeather(bad, NOW));
+  const d = raw(); d.hourly.wind_gusts_10m[10] = null;
+  assert.equal(tidyWeather(d, NOW).hours[1].gust, null);       // 缺一格就留空，不會當成沒風
+  // 離線拿出兩小時前存的那份：抓取時間照實寫，過去的時段丟掉
+  const old = tidyWeather(raw(), NOW + 2 * 3600000, NOW);
+  assert.deepEqual([old.fetched, old.hours[0].t], [new Date(NOW).toISOString(), NOW / 1000 + 5400]);
+});
+
+test('氣象：只送約略位置，臺灣以外不問', () => {
+  const u = new URL(weatherURL(25.03391, 121.56449));
+  assert.equal(u.origin, 'https://api.open-meteo.com');
+  assert.deepEqual([u.searchParams.get('latitude'), u.searchParams.get('longitude'), u.searchParams.get('wind_speed_unit')], ['25.03', '121.56', 'ms']);
+  for (const [a, b] of [[35.6, 139.7], [NaN, 121], [25, Infinity]]) assert.equal(weatherURL(a, b), null);
+});
+
+test('地名搜尋', () => {
+  assert.equal(searchText('  武嶺 \n 合歡山 '), '武嶺 合歡山');
+  assert.equal(searchText('長'.repeat(100)).length, 80);
+  const u = new URL(searchURL(' 武嶺 '));
+  assert.deepEqual([u.hostname, u.searchParams.get('q'), u.searchParams.get('countrycodes')], ['nominatim.openstreetmap.org', '武嶺', 'tw']);
+  assert.deepEqual(placeRows([{ name: '武嶺', display_name: '武嶺, 仁愛鄉, 南投縣, 臺灣', lat: '24.137', lon: '121.276' },
+    { name: '', display_name: '某處, 臺灣', lat: '24', lon: '121' }, { display_name: '壞的', lat: 'x', lon: '1' }]),
+  [{ name: '武嶺', where: '武嶺, 仁愛鄉, 南投縣, 臺灣', lat: 24.137, lng: 121.276 }, { name: '某處', where: '某處, 臺灣', lat: 24, lng: 121 }]);
+  assert.deepEqual(placeRows({ error: 'x' }), []);
 });

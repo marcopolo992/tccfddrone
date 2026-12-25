@@ -1,0 +1,69 @@
+# 每天抓兩次民航局圖資，連同網頁一起發布到 GitHub Pages
+name: 更新圖資並發布網頁
+
+on:
+  schedule:
+    - cron: "17 20 * * *"   # 臺灣時間 04:17（GitHub 忙的時候會晚一點）
+    - cron: "17 4 * * *"    # 臺灣時間 12:17
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: 測試
+        run: |
+          python -m unittest discover tests
+          node --test tests/logic.test.mjs
+      - name: 接回網站上現有的圖資
+        run: python tools/build_site.py restore "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
+      - name: 更新圖資
+        # 抓不到也照樣發布：status.json 會記下原因，畫面上看得到哪一項沒更新
+        continue-on-error: true
+        run: python airspace_update.py
+      - name: 組網站
+        run: python tools/build_site.py build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  keepalive:
+    # 公開儲存庫 60 天沒有動靜，GitHub 會自動停掉排程；每次排程都重新啟用一次
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/site.yml/enable"

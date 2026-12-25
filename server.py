@@ -1,4 +1,6 @@
-"""小伺服器：提供網頁、轉送氣象預報和地名搜尋，並且每天自動檢查一次空域圖資。
+"""本機用的小伺服器：提供網頁和圖資，並且每天自動檢查一次空域圖資。
+
+線上版（GitHub Pages）不需要它；氣象和地名是手機直接去問。
 
 用法：python server.py [--port 8793] [--host 127.0.0.1]
 """
@@ -14,8 +16,6 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import airspace_update as air
-import places
-import weather
 
 WEB = Path(__file__).resolve().parent / "web"
 EVERY = dt.timedelta(hours=24)      # 成功後隔多久再檢查
@@ -102,24 +102,7 @@ class Handler(SimpleHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         if url.path.endswith(".geojson") and "gzip" in self.headers.get("Accept-Encoding", "") and self.send_gzip():
             return
-        q = dict(urllib.parse.parse_qsl(url.query))
-        if url.path == "/api/search":
-            try:
-                return self.reply(places.search(q.get("q", "")))
-            except Exception as e:
-                print("地名搜尋失敗：", repr(e), flush=True)
-                return self.reply({"error": "地名搜尋服務連不上，可以改貼座標或直接點地圖"}, 502)
-        if url.path != "/api/weather":
-            return super().do_GET()
-        try:
-            self.reply(weather.forecast(q.get("lat", ""), q.get("lng", "")))
-        except weather.BadPlace as e:
-            self.reply({"error": str(e)}, 400)
-        except ValueError as e:
-            self.reply({"error": f"氣象資料看不懂（{e}）"}, 502)
-        except Exception as e:
-            print("氣象抓取失敗：", repr(e), flush=True)
-            self.reply({"error": "連不上氣象服務"}, 502)
+        super().do_GET()
 
     def do_POST(self):
         if self.path != "/api/update" or self.headers.get("X-Requested-With") != "app":

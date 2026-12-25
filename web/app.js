@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, judge, judgeWeather, LATER_H, overall, parseCoords, twDate, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
+import { between, blocks, daylight, FORT_M, freshness, judge, judgeWeather, LATER_H, overall, parseCoords, placeRows, searchText, searchURL, tidyWeather, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -69,7 +69,9 @@ function renderDates(offline) {
   const r = fresh.restricted.active?.effective, z = fresh.zones.active?.effective;
   $('stamp').dataset.level = worst;
   $('stamp').replaceChildren(...[{ ok: '圖資日期', warn: '圖資要注意', bad: '圖資不能當準' }[worst], `禁飛區 ${z ?? '沒有'}`, `限航區 ${r ?? '沒有'}`].map(t => el('span', t)));
-  if (status) $('sync').textContent = offline ? '現在離線，用的是這台裝置裡存的圖資。' : '每天自動檢查一次，有新版會自己換上。';
+  // 線上版由 GitHub 定時更新，沒有「立即檢查」
+  $('refresh').hidden = status?.manual === false;
+  if (status) $('sync').textContent = offline ? '現在離線，用的是這台裝置裡存的圖資。' : status.schedule ?? '每天自動檢查一次，有新版會自己換上。';
 
   $('sources').replaceChildren(...Object.keys(LABEL).map(key => {
     const src = status?.sources?.[key] ?? {}, f = fresh[key], box = el('div', '', { className: 'src' });
@@ -173,10 +175,16 @@ async function loadWeather() {
   wx = { ...old, key, loading: true };
   if (!old) { renderWeather(); renderVerdict(); }
   let next;
+  const url = weatherURL(here.lat, here.lng);
   try {
-    const r = await fetch('api/weather?' + key), body = await r.json();
-    next = r.ok ? { data: body, offline: r.headers.get('X-Offline') === '1' } : { data: old?.data, error: body.error ?? '氣象服務出錯' };
-  } catch { next = { data: old?.data, error: '連不上伺服器' }; }
+    if (!url) throw new RangeError('這個位置不在臺灣附近，沒有預報');
+    const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error(`氣象服務回應 ${r.status}`);
+    const fetched = Number(r.headers.get('X-Fetched')) || Date.now();
+    next = { data: tidyWeather(await r.json(), Date.now(), fetched), offline: r.headers.get('X-Offline') === '1' };
+  } catch (e) {
+    next = { data: old?.data, error: e instanceof TypeError || e.name === 'TimeoutError' ? '連不上氣象服務' : e instanceof RangeError ? e.message : `氣象資料看不懂（${e.message}）` };
+  }
   if (mine !== wxRound) return;   // 等的時候已經換地點了
   wx = { key, at: Date.now(), ...next };
   renderWeather(); renderVerdict();
@@ -333,19 +341,29 @@ function renderZones() {
 
 // ---- 搜尋 ----
 function goTo(lat, lng) { $('found').hidden = true; setHere(lat, lng); map?.setView([lat, lng], 15); }
-let asked = 0;
+let asked = 0, lastAsk = 0;
+const found = new Map();   // 同樣的字不重問
+async function askPlaces(text) {
+  if (found.has(text)) return found.get(text);
+  const wait = lastAsk + 1100 - Date.now();   // 一秒最多問一次
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastAsk = Date.now();
+  const r = await fetch(searchURL(text), { signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error('地名搜尋服務現在不能用，可以改貼座標或直接點地圖。');
+  const rows = placeRows(await r.json());
+  found.set(text, rows); if (found.size > 100) found.delete(found.keys().next().value);
+  return rows;
+}
 $('search').onsubmit = async e => {
   e.preventDefault();
-  const text = $('q').value.trim(), box = $('found'), at = parseCoords(text), mine = ++asked;
+  const text = searchText($('q').value), box = $('found'), at = parseCoords(text), mine = ++asked;
   if (!text) return;
   if (at) return goTo(at.lat, at.lng);
   const say = t => { const li = el('li'); li.append(el('p', t)); box.replaceChildren(li); };
   box.hidden = false; say('搜尋中…');
   let rows;
-  try {
-    const r = await fetch('api/search?q=' + encodeURIComponent(text)); rows = await r.json();
-    if (!r.ok) throw new Error(rows.error);
-  } catch (err) { if (mine === asked) say(err instanceof TypeError ? '連不上伺服器。可以改貼座標，或直接點地圖。' : err.message); return; }
+  try { rows = await askPlaces(text); }
+  catch (err) { if (mine === asked) say(err instanceof TypeError || err.name === 'TimeoutError' ? '連不上地名搜尋服務。可以改貼座標，或直接點地圖。' : err.message); return; }
   if (mine !== asked) return;
   if (!rows.length) return say('找不到。換個短一點的名稱試試（門牌號碼常常找不到），也可以貼座標或直接點地圖。');
   box.replaceChildren(...rows.map(r => {
