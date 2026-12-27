@@ -34,12 +34,12 @@ async function load() {
   if (!state.ready) { $('datanote').hidden = false; $('datanote').firstChild.textContent = '空域圖資讀取中…'; }
   let st = null, offline = false, prev = null, note = '';
   try { [st, offline] = await getJSON('data/status.json'); } catch { /* 下面改用別份 */ }
+  // 一拿到比較新的清單就記住（還沒讀完整版清單、圖資還沒下載完也算）：同時進行的另一次重讀拿到舊清單時，才蓋不掉它
+  const known = latest;
+  if (st?.sources && stamp(st) > stamp(latest)) latest = st;
   // 這台裝置上次完整下載的那一版：新版哪一項沒下載完整，那一項就改用這份
   try { [prev] = await getJSON('data/status.json?complete=1'); } catch { /* 沒有 */ }
   if (!prev?.sources) prev = null;
-  // 一拿到比較新的清單就記住（圖資還沒下載完也算）：同時進行的另一次重讀拿到舊清單時，才蓋不掉它
-  const known = latest;
-  if (st?.sources && stamp(st) > stamp(latest)) latest = st;
   if (mine !== loadRound) return;
   // 剛拿到的、之前讀過的、這台裝置上次完整下載的，三份裡用最新的那份決定哪些版本能用
   // （手機空間不夠、新清單沒存進離線快取時，離線只拿得到舊清單；已經暫停使用、撤掉的版本不能又被拿出來用）
@@ -115,9 +115,11 @@ async function fetchSource(src, key, now) {
 function trusted(back, src) {
   const now = (src?.versions ?? []).filter(v => !v.blocked), first = src?.versions?.[0]?.effective;
   if (!back || !first) return null;
-  const files = new Set(now.map(v => v.file)), days = new Set(now.map(v => v.effective));
+  const files = new Map(now.map(v => [v.file, v])), days = new Set(now.map(v => v.effective));
+  // 同一個檔，新清單上有位元組摘要就用新清單的：舊清單沒寫摘要，不能讓新清單已經發現對不上的檔又被收下
   return { ...back, announced: src.announced ?? back.announced,
-    versions: (back.versions ?? []).filter(v => !v.blocked && (files.has(v.file) || days.has(v.effective) || v.effective < first)) };
+    versions: (back.versions ?? []).filter(v => !v.blocked && (files.has(v.file) || days.has(v.effective) || v.effective < first))
+      .map(v => files.get(v.file)?.file_sha ? { ...v, file_sha: files.get(v.file).file_sha } : v) };
 }
 
 // 先在旁邊把新的一份完整算好，確定是最新一次重讀才一次換上畫面
@@ -135,7 +137,7 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
       if (b.feats) {
         // 只有跟新清單今天該用的是同一個檔，才算「同一份資料」（要注意）；檔案不一樣，內容就可能少了新的紅區，不能當準。
         // 地圖上還是先畫出來，讓人有個參考
-        const same = r.f.active && r.f.active.file === b.f.active.file;
+        const same = r.f.active && r.f.active.file === b.f.active.file && r.f.active.file_sha && r.f.active.file_sha === b.f.active.file_sha;
         r = { ...b, f: { ...b.f, level: same && b.f.level !== 'bad' ? 'warn' : 'bad',
           text: same ? '新版圖資沒下載完整，先用這台裝置上次完整下載的同一版'
             : `新版圖資沒下載完整，地圖上先畫這台裝置上次完整下載的版本，不能當準${r.f.active ? `；今天該用的是 ${r.f.active.effective} 的版本` : ''}` } };
@@ -152,6 +154,8 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
   if (mine !== loadRound) return;
   // 讀的時候過了午夜：昨天選的版本不能拿來下結論，先暫停判斷，load() 會用新的日期再讀一次
   if (twDate() !== twDate(now)) { state = { ...state, ready: false }; renderVerdict(); return; }
+  // 下載圖資的時候又拿到了比較新的清單（另一次重讀）：這次的結果不能用，用新清單再算一次
+  if (latest && stamp(st) < stamp(latest)) { load(); return; }
   if (st?.sources && stamp(st) >= stamp(latest)) latest = st;
   status = st && { ...st, sources: { ...st.sources, ...sources } };
   today = twDate(now); state = { fresh, features, ready: true, offline };
@@ -421,7 +425,10 @@ function renderVerdict() {
   }
 }
 function drawVerdict() {
-  const { fresh, features, ready } = state;
+  const { fresh, features } = state;
+  // 過了午夜、今天的版本還沒選好：每次判斷都檢查，不等每分鐘一次的計時器
+  const ready = state.ready && today === twDate();
+  if (state.ready && !ready && !(loading?.day === twDate() && loading.mine === loadRound)) setTimeout(load);
   let v;
   try {
     // 圖資還沒讀好（含換日後還沒選好今天的版本）：不拿手上的舊範圍下結論

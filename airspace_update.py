@@ -429,6 +429,14 @@ def file_sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _matches(path, sha):
+    """檔案內容的摘要跟清單上寫的一樣"""
+    try:
+        return _digest(_load(path)) == sha
+    except (OSError, ValueError):
+        return False
+
+
 def _digest(obj):
     return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -463,17 +471,19 @@ def update_restricted(folder, src, today, get):
     link = lambda i: EAIP + urllib.parse.quote(i["folder"]) + "/eAIP/RC-ENR%205.1-zh-TW.html"
     with ThreadPoolExecutor(2) as pool:
         pages = [pool.submit(get, link(i)) for i in issues]
+    done = set()
     for i, page in zip(issues, pages):
         try:
             url = link(i)
             geo = parse_enr51(page.result().decode("utf-8"), i)
             validate(geo, i["effective"])
             if len({_area(f) for f in geo["features"]}) < MIN_RESTRICTED:
-                raise DataProblem(f"只讀到 {len({_area(f) for f in geo['features']})} 個限航區代號，平常有 29 個左右，先不採用")
+                raise Shrunk(f"只讀到 {len({_area(f) for f in geo['features']})} 個限航區代號，平常有 29 個左右，先不採用")
             versions = _store(folder, versions, geo, {
                 # 檔名帶內容碼：官方同一天發修正版時網址會變，手機不會拿到舊快取
                 "file": f"限航區_飛航指南_{i['effective']}生效_{_digest(geo)}.geojson",
                 "effective": i["effective"], "published": i["published"], "amdt": i["amdt"], "url": url}, strict=True)
+            done.add(i["effective"])
         except Exception as e:
             problems.append(f"{i['amdt']}：{_why(e)}")
             # 還沒生效的下一版這次內容沒通過檢查：之前先抓好的那份標成「暫停使用」，到日子也不會自動換上
@@ -482,6 +492,18 @@ def update_restricted(folder, src, today, get):
             # 已經是目前版的，比前一版少了範圍也一樣暫停（之前先抓好時沒發現，現在才發現少了一塊）
             if (isinstance(e, Shrunk) or i["effective"] > today or i in idx["next"]) and not isinstance(e, OSError):
                 versions = [{**v, "blocked": _why(e)} if v["effective"] == i["effective"] else v for v in versions]
+    # 這次沒重新檢查到的版本（例如下載逾時），也要跟現在前面最近一個能用的版本再比一次：
+    # 目前版更正、多了一塊，先抓好的下一版沒有這塊，就算這次沒連上也要暫停
+    for k, v in enumerate(versions):
+        if v["effective"] < official or v["effective"] in done or v.get("blocked"):
+            continue
+        base = [x for x in versions[:k] if not x.get("blocked") and (folder / x["file"]).exists()]
+        if base and (folder / v["file"]).exists():
+            try:
+                guard(_load(folder / base[-1]["file"]), _load(folder / v["file"]), True, v["effective"])
+            except Shrunk as e:
+                problems.append(f"{v.get('amdt', v['effective'])}：{_why(e)}")
+                versions[k] = {**v, "blocked": _why(e)}
     # 保留：目前能用的這版加上一個舊版可回退，再加上還在公告裡的之後版本、暫停使用的版本
     ok_now = [v for v in versions if v["effective"] <= today and not v.get("blocked")][-2:]
     src["versions"] = sorted(ok_now + [v for v in versions if v not in ok_now and v["effective"] in listed
@@ -511,17 +533,17 @@ def _layer(get, layer, pool, may_be_empty=False):
 
 
 def update_zones(folder, src, today, get):
+    # 先問官方的更新日期並記下來：後面哪一層沒抓完整、內容沒通過檢查，手機才知道官方已經有新版、手上的不能當準
+    stat = _ask(get, "NFZ/FeatureServer/0", f="json", outStatistics=json.dumps([
+        {"statisticType": "max", "onStatisticField": "last_edited_date", "outStatisticFieldName": "d"}]))
+    day = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW).date().isoformat()
+    if day > today:
+        raise DataProblem(f"民航局圖台的更新日期 {day} 比今天還晚")
+    src["announced"] = [{"effective": max([day] + [v["effective"] for v in src.get("versions", [])[-1:]])}]
     with ThreadPoolExecutor(3) as pool:   # 一次最多三個連線，不要給民航局添麻煩
         main, ports, parks = (_layer(get, x, pool) for x in (
             "UAV_fs/FeatureServer/3", "Commercial_Port_fs/FeatureServer/4", "National_Park_fs/FeatureServer/0"))
         extra = _layer(get, "Temporary_Area/FeatureServer/19", pool, may_be_empty=True)   # 臨時空域沒有活動時可能是空的
-        stat = _ask(get, "NFZ/FeatureServer/0", f="json", outStatistics=json.dumps([
-            {"statisticType": "max", "onStatisticField": "last_edited_date", "outStatisticFieldName": "d"}]))
-    day = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW).date().isoformat()
-    if day > today:
-        raise DataProblem(f"民航局圖台的更新日期 {day} 比今天還晚")
-    # 先記下官方的更新日期：後面的內容沒通過檢查時，手機才知道官方已經有新版、手上的不能當準
-    src["announced"] = [{"effective": max([day] + [v["effective"] for v in src.get("versions", [])[-1:]])}]
     # 「臨時空域」平常都已經併在紅黃區裡，沒併到的才補。名稱、範圍、紅黃、類型、有效期間全都一樣才算重複：
     # 同一場活動分好幾塊時名稱相同；臨時圖層是紅區、主圖層同名同範圍卻是黃區時，紅區也要留著
     shape = lambda f: (f["properties"]["空域名稱"].strip(), *(str(f["properties"].get(k)) for k in ("限制區", "空域類型", "有效日期起", "有效日期迄")),
@@ -537,6 +559,8 @@ def update_zones(folder, src, today, get):
     versions, sha = src.get("versions", []), _digest(geo)
     last = versions[-1] if versions and (folder / versions[-1]["file"]).exists() else None
     if last and last["sha"] == sha:      # 內容沒變，只把官方更新日期往前推
+        if not _matches(folder / last["file"], sha):   # 裝置上的檔被改過：用剛檢查過的官方內容重寫
+            _write(folder / last["file"], geo)
         last["effective"] = max(day, last["effective"])
         return
     base = _load(folder / last["file"]) if last else None
@@ -594,10 +618,11 @@ def update(folder=DATA, now=None, get=fetch):
                 stale += [v["file"] for v in status["sources"].pop(key)["versions"]]
                 stale += [f.name for f in folder.glob("民航局_無人機禁限航圖資_*.kml")]
         # 每個檔的位元組摘要：手機下載後對一下，網址對、內容卻是別份（快取錯配）時才擋得下來
+        # 內容跟清單上的摘要對不起來的檔（被改過、壞掉）不給它正確的位元組摘要，手機下載後就會擋下來
         for s in status["sources"].values():
             for v in s.get("versions", []):
                 if (folder / v["file"]).exists():
-                    v["file_sha"] = file_sha((folder / v["file"]).read_bytes())
+                    v["file_sha"] = file_sha((folder / v["file"]).read_bytes()) if _matches(folder / v["file"], v.get("sha")) else "0" * 64
         _write(folder / "status.json", status)
         # 只刪自己產生、而且已經不在清單上的舊版
         for name in stale:

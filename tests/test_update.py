@@ -85,11 +85,12 @@ class Site:
     def __init__(self):
         self.index, self.enr, self.gis = index("2026-12-24", ["2027-01-21"]), {}, Gis()
         self.down = self.gis_down = False
+        self.fail = set()     # 網址含這些字的連不上
         self.log = []
 
     def __call__(self, url):
         self.log.append(url)
-        if self.down:
+        if self.down or any(k in url for k in self.fail):
             raise OSError("timed out")
         if url == air.EAIP:
             return self.index.encode()
@@ -250,6 +251,44 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("少了 RCR9", s["error"])
         self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2027-01-21").get("blocked"))
         self.assertFalse(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
+    def test_preloaded_next_issue_rechecked_when_its_download_fails(self):
+        # 目前版更正、多了 RCR9；下一版這次下載逾時：先抓好的下一版沒有 RCR9，也要暫停
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        self.site.fail = {"2027_01_21"}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2027-01-21").get("blocked"))
+        # 只是連不上、基準沒變：不暫停
+        t = UpdateTest("test_network_error_does_not_block_next_issue"); t.setUp(); t.test_network_error_does_not_block_next_issue()
+
+    def test_current_issue_with_too_few_codes_is_blocked(self):
+        # 目前版這次只讀到很少的代號：先前存好的目前版也暫停，手機顯示不能當準
+        self.run_update()
+        air.MIN_RESTRICTED = 4
+        self.site.enr = {"2026_12_24": enr(AREAS[:3])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertIn("只讀到 3 個", s["error"])
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
+    def test_short_page_still_records_new_official_date(self):
+        self.run_update()
+        self.site.gis.edited = dt.datetime(2026, 12, 26, 8, tzinfo=air.TW)
+        self.site.gis.short = 3
+        s = self.run_update("2026-12-26")["zones"]
+        self.assertIn("只拿到", s["error"])
+        self.assertEqual(s["announced"], [{"effective": "2026-12-26"}])
+
+    def test_tampered_local_file_gets_no_valid_digest(self):
+        # 裝置上的紅區檔被改成黃區（檔名、筆數不變），官方內容沒變：用官方內容重寫，不替改過的檔產生正確摘要
+        s = self.run_update()["zones"]
+        path = self.dir / s["versions"][-1]["file"]
+        geo = json.loads(path.read_text(encoding="utf-8"))
+        next(f for f in geo["features"] if f["properties"].get("color") == "red")["properties"]["color"] = "yellow"
+        path.write_text(json.dumps(geo, ensure_ascii=False), encoding="utf-8")
+        s = self.run_update("2026-12-26")["zones"]
+        self.assertEqual(air._digest(json.loads(path.read_text(encoding="utf-8"))), s["versions"][-1]["sha"])
+        self.assertEqual(s["versions"][-1]["file_sha"], air.file_sha(path.read_bytes()))
 
     def test_every_version_carries_file_digest(self):
         s = self.run_update()

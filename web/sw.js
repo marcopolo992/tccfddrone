@@ -1,6 +1,7 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
 // 名稱帶專案前綴：同一個 github.io 網域底下可能還有別的網站，只清自己的舊快取
 // 程式（網頁本身）跟著版本換；圖資和氣象另外放，換程式版本時不會跟著被清掉
+const V = '9';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
 const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-9', DATA_CACHE = PREFIX + 'data';
 const mine = k => k.startsWith(PREFIX);
 // app.js、logic.js 帶版本號（跟 index.html、app.js 的 import 一致），換版時新舊程式不會混用
@@ -9,7 +10,14 @@ const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=9', 'logic.js?v=9', 'i
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));
 
-self.addEventListener('install', e => e.waitUntil(caches.open(SHELL_CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
+// 安裝時抓到的網頁要是這一版（引用 app.js?v=這版）；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
+self.addEventListener('install', e => e.waitUntil(caches.open(SHELL_CACHE).then(async c => {
+  await c.addAll(SHELL);
+  for (const u of ['./', 'index.html']) {
+    const page = await (await c.match(new URL(u, self.registration.scope).href))?.text();
+    if (!page?.includes(`app.js?v=${V}`)) { await caches.delete(SHELL_CACHE); throw new Error('網頁跟程式版本對不起來'); }
+  }
+}).then(() => self.skipWaiting())));
 // 舊版程式的快取要清掉，但裡面的圖資和氣象先搬到圖資快取：換版當下剛好沒訊號，離線圖資也還在
 self.addEventListener('activate', e => e.waitUntil((async () => {
   const data = await caches.open(DATA_CACHE);
@@ -63,13 +71,15 @@ const sha256hex = async bytes => [...new Uint8Array(await crypto.subtle.digest('
 // 位元組摘要對不對（清單上沒寫、或這個環境算不了，就只看格式）
 const digestOK = async (bytes, v) => !v?.file_sha || !self.crypto?.subtle || await sha256hex(bytes) === v.file_sha;
 const findIn = (st, name) => { for (const [key, s] of Object.entries(st?.sources ?? {})) { const v = (s?.versions ?? []).find(x => x.file === name); if (v) return { key, v }; } return null; };
-// 清單（先看最新的，再看完整版）上這個檔是哪一版
+// 清單上這個檔是哪一版：兩份清單（最新、完整版）都看，用比較新的那份；
+// 位元組摘要只要任何一份有寫就要對（檔名帶內容碼，同一個檔名的內容本來就該一樣）
 async function entryFor(cache, name) {
-  for (const url of [STATUS, COMPLETE]) {
-    const e = findIn(await cache.match(url).then(r => r?.json()).catch(() => null), name);
-    if (e) return e;
-  }
-  return null;
+  const lists = (await Promise.all([STATUS, COMPLETE].map(u => cache.match(u).then(r => r?.json()).catch(() => null))))
+    .filter(Boolean).sort((a, b) => (stamp(b) > stamp(a) ? 1 : -1));
+  const found = lists.map(st => findIn(st, name)).filter(Boolean);
+  if (!found.length) return null;
+  const sha = found.find(e => e.v.file_sha)?.v.file_sha;
+  return sha ? { ...found[0], v: { ...found[0].v, file_sha: sha } } : found[0];
 }
 
 // 畫面確認新版圖資都下載完整後才清舊檔；清單上（新版、上一份完整版）用得到的都留著
@@ -126,6 +136,9 @@ async function keep(cache, req, r, url, wx) {
       return new Response(old.body, { status: 200, headers: oh });
     }
   }
+  // 網頁本身：引用的程式版本跟這一版離線快取不一樣（部署中途拿到舊網頁），就不存，離線時才不會拿舊網頁配新程式
+  if (url.origin === location.origin && (url.pathname.endsWith('/') || url.pathname.endsWith('.html'))
+      && !(await body.text()).includes(`app.js?v=${V}`)) return r;
   await cache.put(req, new Response(body, { status: 200, headers: h }));
   if (wx) {   // 看過的地點只留最近 20 個
     const old = (await cache.keys()).filter(k => new URL(k.url).hostname === WX_HOST);

@@ -18,7 +18,7 @@ function world() {
     async put(r, res) { if (this.fail) throw new Error('QuotaExceededError'); this.m.set(keyOf(r), res.clone()); }
     async delete(r) { return this.m.delete(keyOf(r)); }
     async keys() { if (this.gate) { const g = this.gate; this.gate = null; await g; } return [...this.m.keys()].map(url => ({ url })); }
-    async addAll(list) { for (const u of list) this.m.set(new URL(u, SCOPE).href, new Response('x')); }
+    async addAll(list) { for (const u of list) this.m.set(new URL(u, SCOPE).href, new Response(w.page ?? '<script src="app.js?v=9">')); }
   }
   const caches = {
     async open(k) { if (!stores.has(k)) stores.set(k, new Store()); return stores.get(k); },
@@ -201,4 +201,27 @@ test('程式的版本號：index.html、app.js 的 import、sw.js 的快取清�
   const v = read('index.html').match(/app\.js\?v=(\d+)/)[1];
   assert.match(read('app.js'), new RegExp(`from './logic\\.js\\?v=${v}'`));
   assert.ok(CODE.includes(`'app.js?v=${v}'`) && CODE.includes(`'logic.js?v=${v}'`) && CODE.includes(`'shell-${v}'`));
+});
+
+test('兩份清單都看：一般清單舊、沒寫摘要，完整版清單新、有摘要，錯配的檔照樣擋下', async () => {
+  const w = world();
+  const A = GEO(2), B = GEO(2).replace('"Z1"', '"Z9"');
+  const data = await w.data();
+  await data.put(SCOPE + 'data/status.json', json({ sources: { zones: { last_try: '2026-12-27T04:00:00+08:00', versions: [{ file: 'a.geojson', count: 2 }] } } }));
+  await data.put(SCOPE + 'data/status.json?complete=1', json(await listing('a.geojson', A)));
+  w.net = async () => new Response(A, { status: 200 });
+  await w.get(SCOPE + 'data/a.geojson');
+  w.net = async () => new Response(B, { status: 200 });
+  assert.equal(await (await w.get(SCOPE + 'data/a.geojson')).text(), A);
+});
+
+test('部署中途拿到舊網頁：不存進離線快取；安裝時網頁版本不對就不裝', async () => {
+  const w = world();
+  await w.run('install');
+  w.net = async () => new Response('<script src="app.js">', { status: 200 });
+  await w.get(SCOPE + 'index.html');
+  assert.match(await (await (await w.caches.open('tccfddrone-preflight-shell-9')).match(SCOPE + 'index.html')).text(), /app\.js\?v=9/);
+  const w2 = world(); w2.page = '<script src="app.js">';
+  await assert.rejects(w2.run('install'));
+  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-9'));
 });

@@ -198,12 +198,23 @@ class Site(unittest.TestCase):
             b.build("2026-06-01")
         self.assertIn("空拍機紅黃區_new.geojson", str(e.exception))
 
-    def test_version_without_date_is_skipped_not_crash(self):
-        del self.status["sources"]["restricted"]["versions"][1]["effective"]
+    def test_version_without_date_refuses_not_crash(self):
+        # 缺生效日的版本：判斷不出是不是今天該用的，不發布（也不能當掉）
+        for key, i in (("restricted", 1), ("zones", 0)):
+            self.setUp()
+            del self.status["sources"][key]["versions"][i]["effective"]
+            self.save()
+            with self.assertRaises(SystemExit) as e:
+                b.build("2026-06-01")
+            self.assertIn("缺了生效日", str(e.exception))
+
+    def test_only_current_version_blocked_still_publishes(self):
+        # 唯一的目前版暫停使用，另一項有新資料：照樣發布，暫停的標記和新資料才送得到手機
+        self.status["sources"]["restricted"]["versions"][0]["blocked"] = "少了 RCR9"
         self.save()
         b.build("2026-06-01")
         out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual([v["file"] for v in out["sources"]["restricted"]["versions"]], ["限航區_1.geojson"])
+        self.assertTrue(out["sources"]["restricted"]["versions"][0]["blocked"])
 
     def test_published_versions_carry_file_digest_and_mismatch_is_refused(self):
         self.save()

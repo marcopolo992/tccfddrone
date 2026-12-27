@@ -106,6 +106,9 @@ def usable(status, today):
                        and v["effective"] <= today and not v.get("blocked")][-1:]
     for key, src in status.get("sources", {}).items():
         meant, keep = pick(src.get("versions", [])), []
+        # 禁飛區、限航區任何一版缺了生效日：判斷不出它是不是今天該用的，不能悄悄略過改用別版
+        if key in REQUIRED and any(not isinstance(v, dict) or not isinstance(v.get("effective"), str) for v in src.get("versions", [])):
+            problems.append(f"{key} 有版本缺了生效日，判斷不出今天該用哪一版")
         for v in src.get("versions", []):
             try:
                 check(v["file"], (DATA / v["file"]).read_bytes(), v, key)
@@ -122,8 +125,12 @@ def usable(status, today):
         err = f"（{src['error']}）" if src.get("error") else ""
         # 跟手機用同一套規則：今天該用的是「已生效裡最新的」；官方已經生效的新版沒抓到，就不能拿舊版充數
         missed = [a["effective"] for a in src.get("announced", []) if a["effective"] <= today and (not now or a["effective"] > now[-1]["effective"])]
-        if not now:
-            problems.append(f"{key} 沒有今天能用的完整圖資{err}")
+        if not src.get("versions"):
+            problems.append(f"{key} 沒有完整的圖資檔{err}")
+        elif not now:
+            # 有檔案，但今天該用的那版暫停使用了：照樣發布，暫停的標記和另一項的新資料（例如新的紅區）才送得到手機，
+            # 手機會顯示沒有能用的圖資、不能當準。不發布的話，網站上的舊清單還把那版當成可以用
+            warns.append(f"{key} 今天沒有能用的版本（都暫停使用或還沒生效）{err}；網頁會顯示不能當準")
         elif missed:
             # 照樣發布：手機用同一套規則，會顯示「新版已經生效，但還沒更新到」（不能當準）。
             # 不發布的話，網站上還是昨天那份清單，先抓好、現在沒通過檢查的這版在那份裡還沒標暫停，會被當成目前最新
