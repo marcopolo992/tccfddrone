@@ -287,6 +287,19 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("一個限航區都沒讀到", s["error"])
         self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
 
+    def test_current_issue_unreadable_coordinates_blocks_current(self):
+        # 官方把座標改成「250000N, 1210000E」：讀不懂 → 目前版暫停；下次讀得懂就恢復；只是連不上不暫停
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([area("RCR1", SQUARE.replace("N 121", "N, 121")), *AREAS[1:]])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+        self.site.enr = {}
+        s = self.run_update("2026-12-27")["restricted"]
+        self.assertFalse(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+        self.site.fail = {"2026_12_24"}
+        s = self.run_update("2026-12-28")["restricted"]
+        self.assertFalse(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
     def test_official_edit_time_is_kept(self):
         # 同一天官方改第二次：版本記下內容是哪個編輯時間的，公告記下官方最新的編輯時間
         self.run_update()

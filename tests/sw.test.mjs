@@ -274,3 +274,20 @@ test('同一版的離線程式已經在：再裝一次不覆寫；第一次裝�
   await assert.rejects(w2.run('install'));
   assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-10'));
 });
+
+test('網頁版本：data-src、根目錄的 /app.js、同時載入舊版都不算', async () => {
+  for (const page of ['<script data-src="app.js?v=10"></script>', '<script src="app.js?v=9" data-src="app.js?v=10"></script>',
+    '<script src="/app.js?v=10"></script>', '<script src="app.js?v=10"></script><script src="app.js?v=9"></script>']) {
+    const w = world(); w.page = page;
+    await assert.rejects(w.run('install'), undefined, page);
+  }
+});
+
+test('之前裝到一半留下的同版快取：再裝時補齊缺的，已經有的不覆寫', async () => {
+  const w = world();
+  const shell = await w.caches.open('tccfddrone-preflight-shell-10');
+  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=10">在用的網頁'));
+  await w.run('install');
+  assert.match(await (await shell.match(SCOPE + 'index.html')).text(), /在用的網頁/);
+  assert.ok(await shell.match(SCOPE + 'app.js?v=10'));
+});

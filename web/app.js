@@ -159,7 +159,8 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
         r = { ...b, f: { ...(same ? r.f : b.f), level: same && r.f.level !== 'bad' ? 'warn' : 'bad',
           text: same && r.f.level === 'bad' ? r.f.text : same ? '新版圖資沒下載完整，先用這台裝置上次完整下載的同一版'
             : `新版圖資沒下載完整，地圖上先畫這台裝置上次完整下載的版本，不能當準${r.f.active ? `；今天該用的是 ${r.f.active.effective} 的版本` : ''}` } };
-        use = safe; fell.push(LABEL[key]);
+        // 同一個檔：清單上的檢查時間、錯誤紀錄也照新清單顯示，跟判斷用的一致
+        use = same ? src : safe; fell.push(LABEL[key]);
       }
     }
     if (r.feats) { fresh[key] = r.f; features.push(...r.feats); }

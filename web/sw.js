@@ -12,9 +12,10 @@ const isData = url => url.hostname === WX_HOST || (url.origin === location.origi
 
 // 網頁真的載入這一版程式：註解拿掉後，每個載入 app.js 的 <script src> 都要剛好是 app.js?v=這版
 const pageIsThisVersion = html => {
-  const srcs = [...String(html).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']*)["']/gi)]
+  const srcs = [...String(html).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']([^"']*)["']/gi)]
     .map(m => m[1]).filter(s => /(^|\/)app\.js(\?|$)/.test(s));
-  return srcs.length > 0 && srcs.every(s => s.replace(/^\.?\//, '') === `app.js?v=${V}`);
+  // 只認這兩種寫法（相對於網站所在的資料夾）；「/app.js」會跑到網域根目錄，不算
+  return srcs.length > 0 && srcs.every(s => s === `app.js?v=${V}` || s === `./app.js?v=${V}`);
 };
 // 安裝時抓到的網頁要是這一版；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
 // 先裝進暫存的快取，確認無誤才搬進這一版的快取；這一版的快取已經在了就不動它（平常上網時會一份份更新）：
@@ -28,12 +29,11 @@ self.addEventListener('install', e => e.waitUntil((async () => {
       const page = await (await c.match(new URL(u, self.registration.scope).href))?.text();
       if (!page || !pageIsThisVersion(page)) throw new Error('網頁跟程式版本對不起來');
     }
-    if (!had) {
-      try {
-        const shell = await caches.open(SHELL_CACHE);
-        for (const req of await c.keys()) await shell.put(req, await c.match(req));
-      } catch (err) { await caches.delete(SHELL_CACHE); throw err; }
-    }
+    // 這一版的快取已經在：只補缺的（之前裝到一半留下的），已經有的不覆寫
+    const shell = await caches.open(SHELL_CACHE);
+    try {
+      for (const req of await c.keys()) if (!had || !(await shell.match(req))) await shell.put(req, await c.match(req));
+    } catch (err) { if (!had) await caches.delete(SHELL_CACHE); throw err; }
   } finally { await caches.delete(tmp); }
   await self.skipWaiting();
 })()));
