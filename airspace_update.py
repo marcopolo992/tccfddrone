@@ -242,10 +242,11 @@ def parse_enr51(page, issue):
             kind = _KINDS.get(l.strip(), kind)
     codes = set(re.findall(r"\bRC[PRD]\d+[A-Z]?\b", re.sub(r"<[^>]+>", " ", t)))
     lost = {c for c in codes if c not in seen and not any(s.startswith(c) for s in seen)}
+    # 一個範圍都沒讀到（包括有代號、座標格式全部認不得）先判：這一版整份不能用，要暫停
+    if not feats:
+        raise Shrunk("一個限航區都沒讀到" + ("（內文提到 " + "、".join(sorted(lost)) + "）" if lost else ""))
     if lost:
         raise DataProblem("內文提到但沒有範圍：" + "、".join(sorted(lost)))
-    if not feats:
-        raise Shrunk("一個限航區都沒讀到")
     return {"type": "FeatureCollection", "features": feats}
 
 

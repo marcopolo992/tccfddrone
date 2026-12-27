@@ -10,20 +10,30 @@ const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=10', 'logic.js?v=10', 
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));
 
-// 安裝時抓到的網頁要是這一版（引用 app.js?v=這版）；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
-// 先裝進暫存的快取，確認無誤才搬進這一版的快取：失敗時不會動到已經在用的離線程式
-const THIS_VERSION = new RegExp(`app\\.js\\?v=${V}(?![0-9])`);
+// 網頁真的載入這一版程式：註解拿掉後，每個載入 app.js 的 <script src> 都要剛好是 app.js?v=這版
+const pageIsThisVersion = html => {
+  const srcs = [...String(html).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']*)["']/gi)]
+    .map(m => m[1]).filter(s => /(^|\/)app\.js(\?|$)/.test(s));
+  return srcs.length > 0 && srcs.every(s => s.replace(/^\.?\//, '') === `app.js?v=${V}`);
+};
+// 安裝時抓到的網頁要是這一版；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
+// 先裝進暫存的快取，確認無誤才搬進這一版的快取；這一版的快取已經在了就不動它（平常上網時會一份份更新）：
+// 失敗時不會動到已經在用的離線程式，搬到一半失敗就把搬了一半的新快取刪掉
 self.addEventListener('install', e => e.waitUntil((async () => {
-  const tmp = SHELL_CACHE + '-installing';
+  const tmp = SHELL_CACHE + '-installing', had = await caches.has(SHELL_CACHE);
   try {
     const c = await caches.open(tmp);
     await c.addAll(SHELL);
     for (const u of ['./', 'index.html']) {
       const page = await (await c.match(new URL(u, self.registration.scope).href))?.text();
-      if (!page || !THIS_VERSION.test(page)) throw new Error('網頁跟程式版本對不起來');
+      if (!page || !pageIsThisVersion(page)) throw new Error('網頁跟程式版本對不起來');
     }
-    const shell = await caches.open(SHELL_CACHE);
-    for (const req of await c.keys()) await shell.put(req, await c.match(req));
+    if (!had) {
+      try {
+        const shell = await caches.open(SHELL_CACHE);
+        for (const req of await c.keys()) await shell.put(req, await c.match(req));
+      } catch (err) { await caches.delete(SHELL_CACHE); throw err; }
+    }
   } finally { await caches.delete(tmp); }
   await self.skipWaiting();
 })()));
@@ -148,7 +158,7 @@ async function keep(cache, req, r, url, wx) {
   }
   // 網頁本身：引用的程式版本跟這一版離線快取不一樣（部署中途拿到舊網頁），就不存，離線時才不會拿舊網頁配新程式
   if (url.origin === location.origin && (url.pathname.endsWith('/') || url.pathname.endsWith('.html'))
-      && !THIS_VERSION.test(await body.text())) return r;
+      && !pageIsThisVersion(await body.text())) return r;
   await cache.put(req, new Response(body, { status: 200, headers: h }));
   if (wx) {   // 看過的地點只留最近 20 個
     const old = (await cache.keys()).filter(k => new URL(k.url).hostname === WX_HOST);

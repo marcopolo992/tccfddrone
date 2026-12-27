@@ -18,8 +18,9 @@ export function freshness(src, now = new Date(), { warn = CHECK_WARN_DAYS, bad =
   const missed = (src.announced ?? []).filter(a => a.effective <= today && a.effective > active.effective).at(-1);
   if (missed) return { level: 'bad', active, text: `${missed.effective} 的新版已經生效，但還沒更新到` };
   // 同一天官方又改了一次（編輯時間比手上這版晚），這次卻沒抓到：一樣不能當準
-  const last = (src.announced ?? []).at(-1);
-  if (last?.edited && active.edited && Date.parse(last.edited) > Date.parse(active.edited) && last.effective <= today)
+  // 舊清單的版本沒記編輯時間：改跟上次檢查成功的時間比（官方在那之後才改，手上這版一定沒有）
+  const last = (src.announced ?? []).at(-1), base = active.edited ?? src.last_ok;
+  if (last?.edited && base && Date.parse(last.edited) > Date.parse(base) && last.effective <= today)
     return { level: 'bad', active, text: `官方 ${last.edited.slice(5, 16).replace('T', ' ')} 又更新過，但還沒抓到` };
   const days = src.last_ok ? (now - new Date(src.last_ok)) / DAY : Infinity;
   if (Number.isNaN(days)) return { level: 'bad', active, text: '看不懂上次檢查的時間' };

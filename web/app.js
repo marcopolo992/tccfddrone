@@ -29,6 +29,13 @@ async function getJSON(url) {
 let loadRound = 0, loading = null, latest = null, applied = 0, doneRound = 0;
 // 清單的新舊：看裡面最近一次檢查的時間（跟離線快取用同一套）
 const stamp = st => Object.values(st?.sources ?? {}).map(s => Date.parse(s?.last_try ?? '') || 0).reduce((a, b) => Math.max(a, b), 0);
+// 讀到任何一份清單（一般的、完整版的）都先過這裡：比較新就記住，而且畫面上的結論是用更舊的清單算的，就先停用，
+// 新圖資下載完之前不能再拿舊範圍下結論（這次重讀就算後來被取代了也一樣）
+function heard(list) {
+  if (!list?.sources || stamp(list) <= stamp(latest)) return;
+  latest = list;
+  if (state.ready && stamp(list) > applied) { state = { ...state, ready: false }; renderVerdict(); }
+}
 async function load() {
   const mine = ++loadRound, now = new Date(), day = twDate(now);
   loading = { day, mine };
@@ -37,16 +44,13 @@ async function load() {
   try { [st, offline] = await getJSON('data/status.json'); } catch { /* 下面改用別份 */ }
   // 一拿到比較新的清單就記住（還沒讀完整版清單、圖資還沒下載完也算）：同時進行的另一次重讀拿到舊清單時，才蓋不掉它
   const known = latest;
-  if (st?.sources && stamp(st) > stamp(latest)) {
-    latest = st;
-    // 已經知道有比畫面上更新的清單：新圖資下載完之前，不能再用舊的範圍下結論
-    if (state.ready && stamp(st) > applied) { state = { ...state, ready: false }; renderVerdict(); }
-  }
+  heard(st);
   // 這台裝置上次完整下載的那一版：新版哪一項沒下載完整，那一項就改用這份
   try { [prev] = await getJSON('data/status.json?complete=1'); } catch { /* 沒有 */ }
   if (!prev?.sources) prev = null;
+  heard(prev);
   if (mine !== loadRound) {
-    // 這次被後來的重讀取代了：後來那次已經做完、用的卻是比較舊的清單（這份新清單晚到），要再讀一次
+    // 這次被後來的重讀取代了：後來那次已經做完、用的卻是比較舊的清單（這次拿到的新清單晚到），要再讀一次
     if (doneRound === loadRound && stamp(latest) > applied) load();
     return;
   }
@@ -128,10 +132,11 @@ function trusted(back, src) {
   const now = (src?.versions ?? []).filter(v => !v.blocked), first = src?.versions?.[0]?.effective;
   if (!back || !first) return null;
   const files = new Map(now.map(v => [v.file, v])), days = new Set(now.map(v => v.effective));
-  // 同一個檔，新清單上有位元組摘要就用新清單的：舊清單沒寫摘要，不能讓新清單已經發現對不上的檔又被收下
+  // 同一個檔（檔名帶內容碼）就整筆用新清單的：位元組摘要、官方編輯時間都照新清單，
+  // 舊清單沒寫摘要時，新清單已經發現對不上的檔才不會又被收下
   return { ...back, announced: src.announced ?? back.announced,
     versions: (back.versions ?? []).filter(v => !v.blocked && (files.has(v.file) || days.has(v.effective) || v.effective < first))
-      .map(v => files.get(v.file)?.file_sha ? { ...v, file_sha: files.get(v.file).file_sha } : v) };
+      .map(v => files.get(v.file) ?? v) };
 }
 
 // 先在旁邊把新的一份完整算好，確定是最新一次重讀才一次換上畫面
@@ -150,8 +155,9 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
         // 只有跟新清單今天該用的是同一個檔，才算「同一份資料」（要注意）；檔案不一樣，內容就可能少了新的紅區，不能當準。
         // 地圖上還是先畫出來，讓人有個參考
         const same = r.f.active && r.f.active.file === b.f.active.file && r.f.active.file_sha && r.f.active.file_sha === b.f.active.file_sha;
-        r = { ...b, f: { ...b.f, level: same && b.f.level !== 'bad' ? 'warn' : 'bad',
-          text: same ? '新版圖資沒下載完整，先用這台裝置上次完整下載的同一版'
+        // 同一個檔：新不新照新清單算（新清單本來就判不能當準的，回退也不能變好），最多是「要注意」
+        r = { ...b, f: { ...(same ? r.f : b.f), level: same && r.f.level !== 'bad' ? 'warn' : 'bad',
+          text: same && r.f.level === 'bad' ? r.f.text : same ? '新版圖資沒下載完整，先用這台裝置上次完整下載的同一版'
             : `新版圖資沒下載完整，地圖上先畫這台裝置上次完整下載的版本，不能當準${r.f.active ? `；今天該用的是 ${r.f.active.effective} 的版本` : ''}` } };
         use = safe; fell.push(LABEL[key]);
       }

@@ -279,6 +279,14 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("一個限航區都沒讀到", s["error"])
         self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
 
+    def test_codes_present_but_no_readable_area_blocks_current(self):
+        # 官方改了座標寫法：頁面還有 RCR1–RCR4，但一個範圍都認不得 → 目前版暫停
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([area(c, "座標格式改了") for c in ("RCR1", "RCR2", "RCR3", "RCR4")])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertIn("一個限航區都沒讀到", s["error"])
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
     def test_official_edit_time_is_kept(self):
         # 同一天官方改第二次：版本記下內容是哪個編輯時間的，公告記下官方最新的編輯時間
         self.run_update()

@@ -24,6 +24,7 @@ function world() {
     async open(k) { if (!stores.has(k)) stores.set(k, new Store()); return stores.get(k); },
     async keys() { return [...stores.keys()]; },
     async delete(k) { return stores.delete(k); },
+    async has(k) { return stores.has(k); },
   };
   const w = { stores, caches, net: async () => { throw new TypeError('offline'); } };
   const self = { registration: { scope: SCOPE }, addEventListener: (t, f) => { handlers[t] = f; }, skipWaiting() {}, clients: { claim: async () => {} } };
@@ -248,4 +249,28 @@ test('清單上摘要是全零（更新程式知道內容對不上）：算不�
   w.net = async () => new Response(GEO(2).replace('"Z1"', '"Z9"'), { status: 200 });
   const r = await w.get(SCOPE + 'data/a.geojson');
   assert.equal(r.headers.get('X-Offline'), '1');
+});
+
+test('網頁版本看真的 <script src>：v=10-beta、註解裡的 v=10 都不算', async () => {
+  for (const page of ['<script src="app.js?v=10-beta" type="module">', '<!-- app.js?v=10 --><script src="app.js?v=9" type="module">', '<p>app.js?v=10</p>']) {
+    const w = world(); w.page = page;
+    await assert.rejects(w.run('install'), undefined, page);
+  }
+  const ok = world(); ok.page = '<!-- 註解 --><script src="./app.js?v=10" type="module"></script>';
+  await ok.run('install');
+});
+
+test('同一版的離線程式已經在：再裝一次不覆寫；第一次裝搬到一半失敗，搬了一半的新快取刪掉', async () => {
+  const w = world();
+  await w.run('install');
+  const shell = await w.caches.open('tccfddrone-preflight-shell-10');
+  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=10">在用的網頁'));
+  w.page = '<script src="app.js?v=10">新抓的網頁';
+  await w.run('install');
+  assert.match(await (await shell.match(SCOPE + 'index.html')).text(), /在用的網頁/);
+  const w2 = world();
+  const open = w2.caches.open.bind(w2.caches);
+  w2.caches.open = async k => { const s = await open(k); if (k === 'tccfddrone-preflight-shell-10') s.fail = true; return s; };
+  await assert.rejects(w2.run('install'));
+  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-10'));
 });
