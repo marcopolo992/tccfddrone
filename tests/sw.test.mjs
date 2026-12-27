@@ -301,3 +301,22 @@ test('網頁版本：沒加引號的舊版 src、藏在別的屬性值裡的 src
   const ok = world(); ok.page = '<script type=module src=app.js?v=11></script>';
   await ok.run('install');
 });
+
+test('網頁版本：網址前後的空白、不是 script 的標籤、藏在別的標籤屬性裡的 script 都看得出來', async () => {
+  for (const page of ['<script type="module" src="app.js?v=11"></script><script type="module" src=" app.js?v=10 "></script>',
+    '<script-example src="app.js?v=11"></script-example>',
+    `<div title='<script src=app.js?v=11>'></div>`,
+    '<script>document.write("<script src=app.js?v=11>")</script>']) {
+    const w = world(); w.page = page;
+    await assert.rejects(w.run('install'), undefined, page);
+  }
+  for (const page of ['<script src=" app.js?v=11 "></script>', '<style>p{}</style><script src="app.js?v=11"></script>']) {
+    const ok = world(); ok.page = page;
+    await ok.run('install');
+  }
+});
+
+test('真的 index.html 通過離線程式的版本檢查', async () => {
+  const w = world(); w.page = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  await w.run('install');
+});

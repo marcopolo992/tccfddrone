@@ -321,6 +321,14 @@ class UpdateTest(unittest.TestCase):
                 air.fetch("https://example.invalid/")
             air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 100, "100")
             self.assertEqual(len(air.fetch("https://example.invalid/")), 100)
+            air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 100, "100, 100")
+            self.assertEqual(len(air.fetch("https://example.invalid/")), 100)
+            for size in ("100, 100", "100, 80", "abc"):
+                air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 15, size)
+                with self.assertRaises(OSError, msg=size):
+                    air.fetch("https://example.invalid/")
+            air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 15, None)
+            self.assertEqual(len(air.fetch("https://example.invalid/")), 15)
             def broken(*a, **k): raise air.http.client.IncompleteRead(b"x")
             air.urllib.request.urlopen = broken
             with self.assertRaises(OSError):

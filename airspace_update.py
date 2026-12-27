@@ -94,8 +94,13 @@ def fetch(url, limit=40_000_000):
     if len(body) > limit:
         raise DataProblem("檔案大得不正常")
     # 指定讀取長度時，傳到一半斷掉不一定會報錯：跟伺服器說的大小對一下，少了就當這次沒下載成功
-    if size.isdigit() and len(body) != int(size):
-        raise ConnectionError(f"下載不完整（應有 {size} 位元組，只收到 {len(body)}）")
+    # （少見的寫法「100, 100」也拆開來看；數字對不起來或看不懂，一樣當這次沒下載成功）
+    if size:
+        sizes = {x.strip() for x in size.split(",")}
+        if len(sizes) != 1 or not next(iter(sizes)).isdigit():
+            raise ConnectionError(f"伺服器說的檔案大小看不懂（{size[:40]}）")
+        if len(body) != int(next(iter(sizes))):
+            raise ConnectionError(f"下載不完整（應有 {next(iter(sizes))} 位元組，只收到 {len(body)}）")
     return body
 
 

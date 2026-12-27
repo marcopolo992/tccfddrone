@@ -18,10 +18,21 @@ const pageIsThisVersion = html => {
       if (m[1].toLowerCase() === 'src') return m[2] ?? m[3] ?? m[4] ?? '';
     return null;
   };
-  const srcs = [...String(html).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)]
-    .map(m => srcOf(m[1])).filter(s => s != null && /(^|\/)app\.js(\?|#|$)/.test(s));
+  // 從頭一個個標籤讀：別的標籤屬性值裡寫的「<script」不算（整個標籤連引號一起吃掉），
+  // 標籤名稱要剛好是 script（<script-example> 不算），<script>、<style> 裡面的文字是程式碼不是標籤，直接跳到結尾
+  const text = String(html).replace(/<!--[\s\S]*?-->/g, ''), lower = text.toLowerCase(), srcs = [];
+  const tag = /<([a-zA-Z][^\s\/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+  for (let m; (m = tag.exec(text));) {
+    const name = m[1].toLowerCase();
+    if (name === 'script') { const s = srcOf(m[2]); if (s != null) srcs.push(s.trim()); }   // 瀏覽器會去掉網址前後的空白
+    if (name === 'script' || name === 'style') {
+      const end = lower.indexOf(`</${name}`, tag.lastIndex);
+      tag.lastIndex = end < 0 ? text.length : end;
+    }
+  }
+  const apps = srcs.filter(s => /(^|\/)app\.js(\?|#|$)/.test(s));
   // 只認這兩種寫法（相對於網站所在的資料夾）；「/app.js」會跑到網域根目錄，不算
-  return srcs.length > 0 && srcs.every(s => s === `app.js?v=${V}` || s === `./app.js?v=${V}`);
+  return apps.length > 0 && apps.every(s => s === `app.js?v=${V}` || s === `./app.js?v=${V}`);
 };
 // 安裝時抓到的網頁要是這一版；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
 // 先裝進暫存的快取，確認無誤才搬進這一版的快取；這一版的快取已經在了就不動它（平常上網時會一份份更新）：
