@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=10';
+import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=11';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };

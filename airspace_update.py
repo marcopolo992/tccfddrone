@@ -9,6 +9,7 @@
 import datetime as dt
 import hashlib
 import html
+import http.client
 import json
 import math
 import os
@@ -83,10 +84,18 @@ socket.getaddrinfo = lambda *a, **k: sorted(_lookup(*a, **k), key=lambda x: x[0]
 
 def fetch(url, limit=40_000_000):
     req = urllib.request.Request(url, headers={"User-Agent": AGENT})
-    with urllib.request.urlopen(req, timeout=40) as r:
-        body = r.read(limit + 1)
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            body = r.read(limit + 1)
+            size = (r.headers.get("Content-Length") or "").strip()
+    except http.client.HTTPException as e:
+        # 傳到一半斷掉（IncompleteRead 之類）：算連線問題，不是內容有問題
+        raise ConnectionError(f"連線中斷（{type(e).__name__}）") from e
     if len(body) > limit:
         raise DataProblem("檔案大得不正常")
+    # 指定讀取長度時，傳到一半斷掉不一定會報錯：跟伺服器說的大小對一下，少了就當這次沒下載成功
+    if size.isdigit() and len(body) != int(size):
+        raise ConnectionError(f"下載不完整（應有 {size} 位元組，只收到 {len(body)}）")
     return body
 
 
@@ -475,7 +484,11 @@ def update_restricted(folder, src, today, get):
     for i, page in zip(issues, pages):
         try:
             url = link(i)
-            geo = parse_enr51(page.result().decode("utf-8"), i)
+            raw = page.result()
+            # 官方網頁一定以 </html> 結尾：沒有結尾，就是沒拿到整份（或格式變了），後面少掉的限航區會被當成不存在
+            if not re.search(rb"</html>\s*$", raw, re.I):
+                raise DataProblem("官方網頁不完整（沒有結尾），先不採用")
+            geo = parse_enr51(raw.decode("utf-8"), i)
             validate(geo, i["effective"])
             if len({_area(f) for f in geo["features"]}) < MIN_RESTRICTED:
                 raise Shrunk(f"只讀到 {len({_area(f) for f in geo['features']})} 個限航區代號，平常有 29 個左右，先不採用")

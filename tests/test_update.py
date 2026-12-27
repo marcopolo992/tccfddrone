@@ -30,7 +30,7 @@ def area(name, body, note="晝夜連續限航。", low="SFC", span=1, first=""):
 
 def enr(rows):
     nil = "<tr><td>1</td></tr><tr><td>NIL</td></tr></table>"
-    return f"<body><h4>禁航區</h4><table>{nil}<h4>限航區</h4><table>{''.join(rows)}</table><h4>危險區</h4><table>{nil}</body>"
+    return f"<body><h4>禁航區</h4><table>{nil}<h4>限航區</h4><table>{''.join(rows)}</table><h4>危險區</h4><table>{nil}</body>\n</html>"
 
 
 SQUARE = "250000N 1210000E - 250000N 1211000E - 251000N 1211000E - 251000N 1210000E - 250000N 1210000E."
@@ -299,6 +299,34 @@ class UpdateTest(unittest.TestCase):
         self.site.fail = {"2026_12_24"}
         s = self.run_update("2026-12-28")["restricted"]
         self.assertFalse(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
+    def test_page_without_end_is_not_used(self):
+        # 沒有 </html> 結尾（沒拿到整份）：這份不採用，目前版暫停，下次完整就恢復
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)]).split("<h4>危險區")[0]}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertIn("沒有結尾", s["error"])
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
+    def test_fetch_short_body_is_a_network_problem(self):
+        class Resp:
+            def __init__(self, body, size): self.body, self.headers = body, {"Content-Length": size}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n): return self.body
+        real = air.urllib.request.urlopen
+        try:
+            air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 80, "100")
+            with self.assertRaises(OSError):
+                air.fetch("https://example.invalid/")
+            air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 100, "100")
+            self.assertEqual(len(air.fetch("https://example.invalid/")), 100)
+            def broken(*a, **k): raise air.http.client.IncompleteRead(b"x")
+            air.urllib.request.urlopen = broken
+            with self.assertRaises(OSError):
+                air.fetch("https://example.invalid/")
+        finally:
+            air.urllib.request.urlopen = real
 
     def test_official_edit_time_is_kept(self):
         # 同一天官方改第二次：版本記下內容是哪個編輯時間的，公告記下官方最新的編輯時間

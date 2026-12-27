@@ -1,19 +1,25 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
 // 名稱帶專案前綴：同一個 github.io 網域底下可能還有別的網站，只清自己的舊快取
 // 程式（網頁本身）跟著版本換；圖資和氣象另外放，換程式版本時不會跟著被清掉
-const V = '10';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
-const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-10', DATA_CACHE = PREFIX + 'data';
+const V = '11';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
+const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-11', DATA_CACHE = PREFIX + 'data';
 const mine = k => k.startsWith(PREFIX);
 // app.js、logic.js 帶版本號（跟 index.html、app.js 的 import 一致），換版時新舊程式不會混用
-const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=10', 'logic.js?v=10', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=11', 'logic.js?v=11', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));
 
 // 網頁真的載入這一版程式：註解拿掉後，每個載入 app.js 的 <script src> 都要剛好是 app.js?v=這版
 const pageIsThisVersion = html => {
-  const srcs = [...String(html).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']([^"']*)["']/gi)]
-    .map(m => m[1]).filter(s => /(^|\/)app\.js(\?|$)/.test(s));
+  // 逐個屬性讀（引號裡的字不會被當成另一個屬性；沒加引號的值也認得）
+  const srcOf = attrs => {
+    for (const m of attrs.matchAll(/([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g))
+      if (m[1].toLowerCase() === 'src') return m[2] ?? m[3] ?? m[4] ?? '';
+    return null;
+  };
+  const srcs = [...String(html).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)]
+    .map(m => srcOf(m[1])).filter(s => s != null && /(^|\/)app\.js(\?|#|$)/.test(s));
   // 只認這兩種寫法（相對於網站所在的資料夾）；「/app.js」會跑到網域根目錄，不算
   return srcs.length > 0 && srcs.every(s => s === `app.js?v=${V}` || s === `./app.js?v=${V}`);
 };
