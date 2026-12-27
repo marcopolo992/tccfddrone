@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=11';
+import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=12';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -522,7 +522,7 @@ function drawVerdict() {
 
   // 每分鐘會重算一次；內容沒變就別重畫，免得展開的說明被收起來、報讀軟體一直念
   const key = [light, head.tag, head.heading, where, ...items.map(i => i.textContent)].join('\n');
-  lastText = [`起飛前檢查｜${new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })}`, `位置：${where}`,
+  lastText = [`空域小幫手｜${new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })}`, `位置：${where}`,
     `判斷：${TAGS[head.tag]}｜${head.heading}`, ...rows.map(([k, t]) => `${k}：${t}`),
     ...($('datanote').hidden ? [] : [`圖資：${$('datanote').firstChild.textContent}`]),
     '民航局官方圖台、氣象署警特報、現場狀況要人工確認。'].join('\n');

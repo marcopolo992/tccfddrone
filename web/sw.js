@@ -1,11 +1,11 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
 // 名稱帶專案前綴：同一個 github.io 網域底下可能還有別的網站，只清自己的舊快取
 // 程式（網頁本身）跟著版本換；圖資和氣象另外放，換程式版本時不會跟著被清掉
-const V = '11';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
-const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-11', DATA_CACHE = PREFIX + 'data';
+const V = '12';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
+const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-12', DATA_CACHE = PREFIX + 'data';
 const mine = k => k.startsWith(PREFIX);
 // app.js、logic.js 帶版本號（跟 index.html、app.js 的 import 一致），換版時新舊程式不會混用
-const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=11', 'logic.js?v=11', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=12', 'logic.js?v=12', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));

@@ -5,7 +5,7 @@
 <!-- 連線限制：網頁只能載入、連到下面這幾個地方；就算被插入惡意程式，也沒辦法把資料送去別處 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com; img-src 'self' data: https://wmts.nlsc.gov.tw https://unpkg.com; connect-src 'self' https://api.open-meteo.com https://nominatim.openstreetmap.org; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>起飛前檢查</title>
+<title>空域小幫手</title>
 <meta name="theme-color" content="#14323f">
 <meta name="color-scheme" content="light dark">
 <link rel="manifest" href="manifest.webmanifest">
@@ -16,7 +16,7 @@
 </head>
 <body>
 <header>
-  <h1>起飛前檢查</h1>
+  <h1>空域小幫手</h1>
   <a id="stamp" href="#dates" aria-live="polite">圖資日期讀取中…</a>
 </header>
 <main>
@@ -77,6 +77,6 @@
 <footer>【僅供個人使用不得商用】</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin defer></script>
 <!-- app.js、logic.js 網址帶同一個版本號（sw.js 的 SHELL 也要一起改）：新舊程式不會混在一起用 -->
-<script src="app.js?v=11" type="module"></script>
+<script src="app.js?v=12" type="module"></script>
 </body>
 </html>

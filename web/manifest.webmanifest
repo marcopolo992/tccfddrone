@@ -1,6 +1,6 @@
 {
- "name": "起飛前檢查",
- "short_name": "起飛前檢查",
+ "name": "空域小幫手",
+ "short_name": "空域小幫手",
  "lang": "zh-Hant",
  "start_url": "./",
  "display": "standalone",
