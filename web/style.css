@@ -15,6 +15,7 @@ h1 { font-size:1.15rem; margin:0; } h2 { font-size:1.15rem; margin:0; line-heigh
 #stamp { display:flex; flex-wrap:wrap; gap:0 12px; color:#fff; font-size:.9rem; padding:6px 0; font-variant-numeric:tabular-nums; }
 #stamp[data-level=warn] { color:#ffd98a; } #stamp[data-level=bad] { color:#ffb9b3; font-weight:700; }
 main { max-width:1180px; margin:0 auto; padding:12px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+footer { max-width:1180px; margin:0 auto; padding:4px 12px max(20px,env(safe-area-inset-bottom)); text-align:center; font-size:.85rem; color:var(--soft); }
 .card { background:var(--card); border-radius:10px; padding:16px; border:1px solid var(--line); }
 p { margin:4px 0; } ul { margin:10px 0; padding:0; list-style:none; }
 #verdict[data-light=red] { background:var(--red); color:#fff; border-color:var(--red); }
