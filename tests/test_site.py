@@ -1,13 +1,29 @@
 """python -m unittest discover tests   （不連網）"""
+import hashlib
 import json
 import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import build_site as b
+
+
+def geo(n):
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"id": f"A{i}"}, "geometry": {"type": "Point", "coordinates": [121, 24]}} for i in range(n)]}
+
+
+def ver(name, g, effective="2026-01-01"):
+    sha = hashlib.sha256(json.dumps(g, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    return {"file": name, "effective": effective, "count": len(g["features"]), "sha": sha}
+
+
+def q(name):
+    return urllib.parse.quote(name)
 
 
 class Site(unittest.TestCase):
@@ -20,8 +36,10 @@ class Site(unittest.TestCase):
         b.DATA, b.WEB, b.OUT = root / "data", root / "web", root / "_site"
         b.WEB.mkdir()
         (b.WEB / "index.html").write_text("x")
-        self.status = {"sources": {"zones": {"versions": [{"file": "空拍機紅黃區_ab.geojson"}]},
-                                   "restricted": {"versions": [{"file": "限航區_1.geojson"}, {"file": "限航區_2.geojson"}]}},
+        self.geo = {"空拍機紅黃區_ab.geojson": geo(3), "限航區_1.geojson": geo(2), "限航區_2.geojson": geo(4)}
+        self.status = {"sources": {"zones": {"versions": [ver("空拍機紅黃區_ab.geojson", self.geo["空拍機紅黃區_ab.geojson"])]},
+                                   "restricted": {"versions": [ver("限航區_1.geojson", self.geo["限航區_1.geojson"]),
+                                                               ver("限航區_2.geojson", self.geo["限航區_2.geojson"], "2099-01-01")]}},
                        "manual": False, "schedule": "x"}
 
     def site(self, files):
@@ -32,24 +50,64 @@ class Site(unittest.TestCase):
             return files[name]
         return get
 
+    def files(self):
+        out = {q(n): json.dumps(g).encode() for n, g in self.geo.items()}
+        out["status.json"] = json.dumps(self.status).encode()
+        return out
+
+    def save(self):
+        b.DATA.mkdir(exist_ok=True)
+        for n, g in self.geo.items():
+            (b.DATA / n).write_text(json.dumps(g), encoding="utf-8")
+        (b.DATA / "status.json").write_text(json.dumps(self.status), encoding="utf-8")
+
     def test_first_run_starts_fresh(self):
         b.restore("https://x.github.io/r", self.site({}))
         self.assertFalse(b.DATA.exists())
 
     def test_restore_then_build(self):
-        files = {"status.json": json.dumps(self.status).encode(), "%E7%A9%BA%E6%8B%8D%E6%A9%9F%E7%B4%85%E9%BB%83%E5%8D%80_ab.geojson": b"{}",
-                 "%E9%99%90%E8%88%AA%E5%8D%80_1.geojson": b"1", "%E9%99%90%E8%88%AA%E5%8D%80_2.geojson": b"2"}
-        b.restore("https://x.github.io/r/", self.site(files))
+        b.restore("https://x.github.io/r/", self.site(self.files()))
         saved = json.loads((b.DATA / "status.json").read_text(encoding="utf-8"))
         self.assertNotIn("manual", saved)                       # 線上版的標記不帶回去
-        self.assertEqual((b.DATA / "限航區_2.geojson").read_bytes(), b"2")
+        self.assertEqual(json.loads((b.DATA / "限航區_2.geojson").read_bytes()), self.geo["限航區_2.geojson"])
         (b.DATA / "舊的_x.geojson").write_text("{}")             # 不在清單上的不發布
-        b.build()
+        b.build("2026-06-01")
         out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
         self.assertEqual((out["manual"], out["schedule"]), (False, b.SCHEDULE))
         self.assertEqual(sorted(p.name for p in (b.OUT / "data").iterdir()),
                          sorted(["status.json", "空拍機紅黃區_ab.geojson", "限航區_1.geojson", "限航區_2.geojson"]))
         self.assertTrue((b.OUT / "index.html").exists())
+
+    def test_restore_refuses_broken_files(self):
+        for broken in (b'{"type":"FeatureCollection","features":[]}', json.dumps(geo(1)).encode(), b"not json"):
+            files = self.files()
+            files[q("限航區_1.geojson")] = broken
+            with self.assertRaises(ValueError):
+                b.restore("https://x.github.io/r/", self.site(files))
+
+    def test_no_publish_without_both_airspace_sources(self):
+        # 第一次發布、民航局又剛好連不上：status 裡沒有任何版本，不能發布空白網站
+        b.DATA.mkdir()
+        (b.DATA / "status.json").write_text(json.dumps({"sources": {
+            "zones": {"versions": [], "error": "連不上民航局網站"}, "restricted": {"versions": []}}}), encoding="utf-8")
+        with self.assertRaises(SystemExit) as e:
+            b.build("2026-06-01")
+        self.assertIn("連不上民航局網站", str(e.exception))
+        self.assertFalse(b.OUT.exists())
+
+    def test_no_publish_when_current_file_is_broken(self):
+        self.save()
+        (b.DATA / "空拍機紅黃區_ab.geojson").write_text(json.dumps(geo(2)), encoding="utf-8")   # 筆數不對
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01")
+        self.assertFalse(b.OUT.exists())
+
+    def test_broken_future_version_is_dropped(self):
+        self.save()
+        (b.DATA / "限航區_2.geojson").unlink()
+        b.build("2026-06-01")
+        out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual([v["file"] for v in out["sources"]["restricted"]["versions"]], ["限航區_1.geojson"])
 
     def test_strange_names_and_broken_site_fail(self):
         self.status["sources"]["zones"]["versions"][0]["file"] = "../../evil.geojson"

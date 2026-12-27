@@ -17,7 +17,7 @@ p { margin:4px 0; } ul { margin:10px 0; padding:0; list-style:none; }
 #reasons p { font-size:.93rem; white-space:pre-line; }
 #reasons summary { cursor:pointer; font-size:.93rem; padding:6px 0; text-decoration:underline; }
 button,.button { font:inherit; min-height:44px; padding:8px 16px; border-radius:8px; border:1px solid #8fa2ac; background:#fff; color:var(--ink); cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; }
-.button[hidden] { display:none; }
+button[hidden],.button[hidden] { display:none; }
 .primary { background:var(--deep); color:#fff; border-color:var(--deep); }
 button:disabled { opacity:.6; cursor:wait; }
 :focus-visible { outline:3px solid #2a86c7; outline-offset:2px; }

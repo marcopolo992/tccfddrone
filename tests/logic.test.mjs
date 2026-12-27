@@ -179,3 +179,43 @@ test('地名搜尋', () => {
   [{ name: '武嶺', where: '武嶺, 仁愛鄉, 南投縣, 臺灣', lat: 24.137, lng: 121.276 }, { name: '某處', where: '某處, 臺灣', lat: 24, lng: 121 }]);
   assert.deepEqual(placeRows({ error: 'x' }), []);
 });
+
+test('圖資還沒讀完：不能說沒碰到', () => {
+  const r = judge([121.05, 24.05], [], []);
+  assert.deepEqual([r.light, r.hits.length, r.stale], ['yellow', 0, true]);
+});
+
+test('定位誤差碰到紅區就亮紅燈', () => {
+  const sq = x => ({ type: 'Polygon', coordinates: [[[x, 24], [x + .1, 24], [x + .1, 24.1], [x, 24.1], [x, 24]]] });
+  const red = { properties: { kind: 'county', lower: 'SFC', color: 'red' }, geometry: sq(121) };
+  const yellow = { properties: { kind: 'county', lower: 'SFC', color: 'yellow' }, geometry: sq(122) };
+  const later = { properties: { kind: 'county', lower: 'SFC', color: 'red', start: '2026-12-31' }, geometry: sq(123) };
+  const m = d => d / (111320 * Math.cos(24.05 * Math.PI / 180));   // 公尺換成經度
+  const j = (pt, acc) => judge(pt, [red, yellow, later], ['ok'], acc, '2026-12-25');
+  assert.equal(j([121.1, 24.05], 0).light, 'red');                  // 剛好在東邊邊界上
+  assert.equal(j([121, 24.05], 0).light, 'red');                    // 西邊邊界
+  assert.equal(j([121.1 + m(5), 24.05], 0).light, 'red');           // 外面 5 公尺，還在最少 10 公尺的誤差內
+  const out = j([121.1 + m(25), 24.05], 30);                        // 外面 25 公尺，誤差 30 公尺
+  assert.deepEqual([out.light, out.hits.length, out.edge.length], ['red', 0, 1]);
+  assert.equal(j([121.1 + m(25), 24.05], 10).light, 'yellow');      // 誤差小，碰不到
+  assert.equal(j([121.1 + m(25), 24.05], 10).near.length, 1);
+  const y = j([122.1 + m(5), 24.05], 0);                            // 黃區邊界：列出來，但不變紅
+  assert.deepEqual([y.light, y.edge.length], ['yellow', 1]);
+  const s = j([123.1 + m(5), 24.05], 30);                           // 還沒開始的活動邊界：不擋
+  assert.deepEqual([s.light, s.edge.length], ['yellow', 0]);
+});
+
+test('風：最後一段跨進兩小時內的也要算', () => {
+  // 9:30 查，11–12 點那列（t = 12:00）有一半落在 11:30 前
+  const r = jw({ 3: { gust: 16 } });
+  assert.deepEqual([r.level, r.wind, r.peak.v], ['red', 'red', 16]);
+  assert.equal(jw({ 4: { gust: 16 } }).level, 'ok');                // 12–13 點：完全在兩小時後
+  assert.equal(jw({ 4: { gust: 16 } }).later.level, 'red');
+});
+
+test('檢查時間看不懂或在未來', () => {
+  const lv = (o, t) => freshness(src(o), at(t));
+  assert.equal(lv({ last_ok: 'x' }, '2026-12-25T10:00:00').level, 'bad');
+  assert.equal(lv({ last_ok: '2026-12-28T10:00:00+08:00' }, '2026-12-25T10:00:00').level, 'warn');
+  assert.equal(lv({ last_ok: '2026-12-25T10:30:00+08:00' }, '2026-12-25T10:00:00').level, 'ok');   // 差一點點是時鐘誤差
+});

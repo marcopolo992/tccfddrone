@@ -1,11 +1,13 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
-const CACHE = 'preflight-5';
+// 名稱帶專案前綴：同一個 github.io 網域底下可能還有別的網站，只清自己的舊快取
+const PREFIX = 'tccfddrone-preflight-', CACHE = PREFIX + '6';
+const mine = k => k.startsWith(PREFIX) || /^preflight-\d+$/.test(k);   // preflight-N 是改名前的舊名稱
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
-  caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+  caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && mine(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 
 const WX_HOST = 'api.open-meteo.com';
 

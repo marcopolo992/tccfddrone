@@ -107,6 +107,10 @@ class UpdateTest(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.dir, self.site = Path(t.name), Site()
+        # 仿真網頁只有 4 塊限航區；真的下限（25）另外測
+        old = air.MIN_RESTRICTED
+        air.MIN_RESTRICTED = 3
+        self.addCleanup(setattr, air, "MIN_RESTRICTED", old)
 
     def run_update(self, day="2026-12-25"):
         return air.update(self.dir, DAY(day), self.site)["sources"]
@@ -143,6 +147,27 @@ class UpdateTest(unittest.TestCase):
                 self.assertTrue(self.run_update()["restricted"]["error"])
                 self.assertEqual(f.read_bytes(), before)
 
+    def test_missing_restricted_area_is_rejected(self):
+        # 只少一塊（RCR3），數量還在八成以上，也不能採用：少一塊就可能把紅燈變黃燈
+        self.site.enr = {"2027_01_21": enr([*AREAS, area("RCR9", CIRCLE)])}
+        first = self.run_update()["restricted"]["versions"][1]
+        self.site.enr = {"2027_01_21": enr([AREAS[0], AREAS[1], AREAS[3], area("RCR9", CIRCLE)])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertIn("少了 RCR3", s["error"])
+        self.assertEqual(s["versions"][1]["sha"], first["sha"])          # 沿用舊版
+        old = air.CONFIRMED_GONE
+        air.CONFIRMED_GONE = {"RCR3"}                                       # 人工確認官方真的取消
+        self.addCleanup(setattr, air, "CONFIRMED_GONE", old)
+        s = self.run_update("2026-12-27")["restricted"]
+        self.assertIsNone(s["error"])
+        self.assertEqual(s["versions"][1]["count"], 4)
+
+    def test_too_few_restricted_areas_on_first_run(self):
+        air.MIN_RESTRICTED = 25
+        s = self.run_update()["restricted"]
+        self.assertIn("只讀到 4 塊", s["error"])
+        self.assertEqual(s["versions"], [])
+
     def test_one_source_failing_does_not_block_other(self):
         self.site.gis_down = True
         s = self.run_update()
@@ -150,7 +175,8 @@ class UpdateTest(unittest.TestCase):
         self.assertIsNone(s["restricted"]["error"])
 
     def test_changes_and_retention(self):
-        self.site.enr = {"2027_01_21": enr([area("RCR1", SQUARE, note="改了"), *AREAS[1:], area("RCR9", CIRCLE)])}
+        jan = enr([area("RCR1", SQUARE, note="改了"), *AREAS[1:], area("RCR9", CIRCLE)])
+        self.site.enr = {"2027_01_21": jan, "2027_03_18": jan}
         s = self.run_update()["restricted"]
         self.assertEqual(s["versions"][1]["changes"], ["新增 RCR9", "RCR1 的說明有變"])
         oldest = self.dir / s["versions"][0]["file"]

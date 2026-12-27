@@ -18,6 +18,8 @@ export function freshness(src, now = new Date(), { warn = CHECK_WARN_DAYS, bad =
   const missed = (src.announced ?? []).filter(a => a.effective <= today && a.effective > active.effective).at(-1);
   if (missed) return { level: 'bad', active, text: `${missed.effective} 的新版已經生效，但還沒更新到` };
   const days = src.last_ok ? (now - new Date(src.last_ok)) / DAY : Infinity;
+  if (Number.isNaN(days)) return { level: 'bad', active, text: '看不懂上次檢查的時間' };
+  if (days < -1) return { level: 'warn', active, text: '上次檢查的時間比現在還晚，手機時間可能不對' };
   if (days > bad) return { level: 'bad', active, text: `超過 ${bad} 天沒有成功檢查，可能已經過期` };
   if (days > warn) return { level: 'warn', active, text: `已經 ${Math.floor(days)} 天沒有成功檢查` };
   if (src.error) return { level: 'warn', active, text: '最近一次檢查沒成功，先用手上這版' };
@@ -86,8 +88,13 @@ export const FORT_M = 4600;
 // 從地面起算、而且是紅區（禁止）的才擋；黃區是有條件、國家公園是要另外申請
 export const blocks = f => ['SFC', 'GND'].includes(f.properties.lower) && f.properties.color !== 'yellow' && f.properties.kind !== 'park';
 
+// 定位點離邊界這麼近，就當成已經在裡面（手機定位有誤差，邊界線上也算不準）
+export const EDGE_MIN_M = 10;
+
 // 不亮綠燈：警特報還沒接，最後一定要人看過官方圖台
 // 還沒開始的短期活動（跨年、升旗）放在 soon，不算在 hits
+// edge：人不在範圍裡，但定位誤差碰得到；碰到紅區一樣亮紅燈
+// freshLevels 是空的（圖資還沒讀完）也當成不能當準
 export function judge(pt, features, freshLevels, accuracy = 0, today = twDate()) {
   const hits = [], near = [], soon = [];
   for (const f of features) {
@@ -99,8 +106,10 @@ export function judge(pt, features, freshLevels, accuracy = 0, today = twDate())
     }
   }
   near.sort((a, b) => a.d - b.d);
-  const stale = freshLevels.includes('bad');
-  return { light: hits.some(blocks) ? 'red' : 'yellow', hits: hits.sort((a, b) => blocks(b) - blocks(a)), near, soon, stale };
+  const edge = near.filter(n => n.d <= Math.max(accuracy, EDGE_MIN_M) && !(n.f.properties.start > today)).map(n => n.f);
+  const stale = !freshLevels.length || freshLevels.includes('bad');
+  const red = hits.some(blocks) || edge.some(blocks);
+  return { light: red ? 'red' : 'yellow', hits: hits.sort((a, b) => blocks(b) - blocks(a)), edge: edge.sort((a, b) => blocks(b) - blocks(a)), near, soon, stale };
 }
 
 // ---------- 日出日落（自己算，離線也有；跟官方時刻差一分鐘左右） ----------
@@ -143,8 +152,10 @@ export function judgeWeather(wx, limit, now = new Date()) {
   if (!wx?.hours) return { level: 'yellow', known: false, why: 'none' };
   const s = now / 1000, age = (now - new Date(wx.fetched)) / 60000;
   // 每一列的陣風和雨量是「到那個整點為止的一小時」
-  const soon = wx.hours.filter(r => r.t > s && r.t <= s + LOOK_AHEAD_H * 3600);
-  const later = wx.hours.filter(r => r.t > s + LOOK_AHEAD_H * 3600 && r.t <= s + LATER_H * 3600);
+  // 只要那一小時有一部分落在接下來兩小時內就算進來（9:30 查，11–12 點那列也要看）
+  const inSoon = r => r.t > s && r.t - 3600 < s + LOOK_AHEAD_H * 3600;
+  const soon = wx.hours.filter(inSoon);
+  const later = wx.hours.filter(r => r.t > s && !inSoon(r) && r.t <= s + LATER_H * 3600);
   const recent = wx.now && Math.abs(s - wx.now.t) < 3600 ? [wx.now] : [];
   const peak = [...recent, ...soon].map(worstWind).reduce((a, b) => b.v > a.v ? b : a, { at: null, v: -1 });
   const full = soon.length >= LOOK_AHEAD_H && soon.every(r => [r.gust, r.wind80, r.wind120].every(Number.isFinite));

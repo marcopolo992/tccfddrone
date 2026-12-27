@@ -319,11 +319,23 @@ def compare(old, new):
     return out
 
 
-def guard(old, new):
-    """突然少掉兩成以上，多半是網頁改版而不是真的解禁，先不採用。"""
+def guard(old, new, strict=False):
+    """突然少掉兩成以上，多半是網頁改版而不是真的解禁，先不採用。
+    strict（限航區）：少掉任何一塊都不採用，除非已經人工確認過、寫進 CONFIRMED_GONE。"""
     n, o = len(new["features"]), len(old["features"])
     if n < o * 0.8:
         raise DataProblem(f"區域數量從 {o} 掉到 {n}，需要人工確認")
+    if strict:
+        area = lambda f: re.sub(r"-\d+$", "", f["properties"]["id"])   # RCR7-1、RCR7-2 都算 RCR7
+        gone = {area(f) for f in old["features"]} - {area(f) for f in new["features"]} - CONFIRMED_GONE
+        if gone:
+            raise DataProblem(f"新版少了 {'、'.join(sorted(gone))}，先沿用舊版；確定官方取消了，要把代號加進 CONFIRMED_GONE")
+
+
+# 限航區：飛航指南平常有 30 塊左右，一下子少很多多半是網頁改版、沒讀完整
+MIN_RESTRICTED = 25
+# 人工確認過、官方真的取消的限航區代號（例如 {"RCR99"}）；沒寫在這裡的，少掉就不採用新版
+CONFIRMED_GONE = set()
 
 
 def _write(path, obj):
@@ -347,14 +359,14 @@ def _digest(obj):
     return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def _store(folder, versions, geo, meta):
+def _store(folder, versions, geo, meta, strict=False):
     """檢查後存一版；內容沒變就只更新中繼資料。versions 依生效日排序。"""
     same = next((v for v in versions if v["effective"] == meta["effective"] and (folder / v["file"]).exists()), None)
     older = [v for v in versions if v["effective"] < meta["effective"] and (folder / v["file"]).exists()]
     base = _load(folder / older[-1]["file"]) if older else None
     for ref in (base, _load(folder / same["file"]) if same else None):
         if ref:
-            guard(ref, geo)
+            guard(ref, geo, strict)
     _write(folder / meta["file"], geo)
     entry = {**meta, "count": len(geo["features"]), "sha": _digest(geo),
              "changes": compare(base, geo) if base else None}
@@ -373,9 +385,11 @@ def update_restricted(folder, src, today, get):
         try:
             url = link(i)
             geo = parse_enr51(page.result().decode("utf-8"), i)
+            if len(geo["features"]) < MIN_RESTRICTED:
+                raise DataProblem(f"只讀到 {len(geo['features'])} 塊限航區，平常有 30 塊左右，先不採用")
             versions = _store(folder, versions, geo, {
                 "file": f"限航區_飛航指南_{i['effective']}生效.geojson",
-                "effective": i["effective"], "published": i["published"], "amdt": i["amdt"], "url": url})
+                "effective": i["effective"], "published": i["published"], "amdt": i["amdt"], "url": url}, strict=True)
         except Exception as e:
             problems.append(f"{i['amdt']}：{_why(e)}")
     # 保留：目前這版、之後的版本，加上一個舊版可回退
