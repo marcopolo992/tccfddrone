@@ -241,18 +241,28 @@ test('座標：分隔符號、度數符號、方位衝突、分秒超過 60', ()
   // 南緯、西經不能被吃掉變成北緯、東經
   for (const t of ['N24.137 W121.276', 'E121.276 S24.137', `24°75'00"N 121°16'33.6"E`, `24°08'75"N 121°16'33"E`, `24.5°30'N 121°16'E`, '24.1N E121.2'])
     assert.equal(parseCoords(t), null, t);
-  for (const t of ['24.137;121.276', '+24.137, +121.276', 'N24.137', '24.137N', '24.137']) assert.equal(looksLikeCoords(t), true, t);
+  for (const t of ['24.137;121.276', '+24.137, +121.276', 'N24.137', '24.137N', '24.137', '[121.276,24.137]', '24.137,121.276。']) assert.equal(looksLikeCoords(t), true, t);
+  for (const t of ['(N24.137, E121.276)', '(24.137N, 121.276E)', '[121.276,24.137]', '24.137,121.276。', '24.137°121.276°'])
+    assert.deepEqual(parseCoords(t), { lat: 24.137, lng: 121.276 }, t);
+  assert.equal(parseCoords('12124.137'), null);                       // 沒有分隔的兩個數字不能硬拆
 });
 
 test('圖資檢查：範圍要像樣、欄位要在', () => {
   const ring = [[121, 24], [121.1, 24], [121.1, 24.1], [121, 24]];
-  const f = (geometry, props = { kind: 'county', lower: 'SFC' }) => ({ type: 'Feature', properties: props, geometry });
+  const f = (geometry, props = { id: 'A', kind: 'county', lower: 'SFC' }) => ({ type: 'Feature', properties: props, geometry });
   assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] })), true);
   assert.equal(goodFeature(f({ type: 'MultiPolygon', coordinates: [[ring]] })), true);
   for (const g of [{ type: 'Polygon', coordinates: [[]] }, { type: 'Polygon', coordinates: [] }, { type: 'MultiPolygon', coordinates: [[]] },
     { type: 'Polygon', coordinates: [[[121, 24], [121, 'x'], [121.1, 24], [121, 24]]] }, { type: 'Point', coordinates: [121, 24] }, null])
     assert.equal(goodFeature(f(g)), false, JSON.stringify(g));
-  assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] }, { lower: 'SFC', remarks: 'x' })), false);   // 缺種類
+  assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] }, { id: 'A', lower: 'SFC', remarks: 'x' })), false);   // 缺種類
+  assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] }, { id: 'A', kind: 'ufo', lower: 'SFC' })), false);    // 不認得的種類
+  assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] }, { kind: 'county', lower: 'SFC' })), false);          // 缺代號
+  for (const lower of ['SFC ', '', 'sfc'])                                                                                  // 高度寫法不對：紅區會被當成不是從地面起算
+    assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] }, { id: 'A', kind: 'county', lower })), false, JSON.stringify(lower));
+  for (const lower of ['SFC', 'GND', 'FL181', '200 FT', '4000 FT AMSL'])
+    assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] }, { id: 'A', kind: 'county', lower })), true, lower);
+  assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [[[121, 24], [121.1, 24], [121.1, 24.1], [121, 24.1]]] })), false);   // 沒閉合
 });
 
 test('電話：分機不能黏在主號碼後面', () => {

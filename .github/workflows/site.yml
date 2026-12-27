@@ -42,7 +42,7 @@ jobs:
       - name: 測試
         run: |
           python -m unittest discover tests
-          node --test tests/logic.test.mjs
+          node --test tests/logic.test.mjs tests/sw.test.mjs
       - name: 接回網站上現有的圖資
         # 從來沒「成功」發布過才准從頭抓（第一次發布失敗也算沒發布過）；
         # 成功發布過卻接不回來（網站暫時壞掉），就停下來，網站維持原樣。真的壞掉要修，手動執行時勾「從頭重建」
@@ -50,8 +50,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          # 查詢失敗就整個停下來（不能當成沒發布過）；全部分頁都查，不只最近幾筆
+          ids=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=github-pages&per_page=100" --jq '.[].id')
           ok=""
-          for id in $(gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=github-pages&per_page=30" --jq '.[].id'); do
+          for id in $ids; do
             n=$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${id}/statuses" --jq '[.[] | select(.state == "success")] | length')
             if [ "$n" != "0" ]; then ok=1; break; fi
           done

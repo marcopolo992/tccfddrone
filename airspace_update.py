@@ -393,8 +393,11 @@ def _store(folder, versions, geo, meta, strict=False):
     """檢查後存一版；內容沒變就只更新中繼資料。versions 依生效日排序。"""
     same = next((v for v in versions if v["effective"] == meta["effective"] and (folder / v["file"]).exists()), None)
     older = [v for v in versions if v["effective"] < meta["effective"] and (folder / v["file"]).exists()]
-    base = _load(folder / older[-1]["file"]) if older else None
-    for ref in (base, _load(folder / same["file"]) if same else None):
+    good = [v for v in older if not v.get("blocked")]
+    # 比對基準：前面最近一個能用的版本（變動也跟它比）；前面最近的如果是暫停使用的，也要跟它比；同一天的舊檔也比
+    base = _load(folder / good[-1]["file"]) if good else None
+    refs = [base] + [_load(folder / v["file"]) for v in ([older[-1]] if older and older[-1].get("blocked") else []) + ([same] if same else [])]
+    for ref in refs:
         if ref:
             guard(ref, geo, strict, meta["effective"])
     _write(folder / meta["file"], geo)
@@ -425,8 +428,8 @@ def update_restricted(folder, src, today, get):
             problems.append(f"{i['amdt']}：{_why(e)}")
             # 還沒生效的下一版這次內容沒通過檢查：之前先抓好的那份標成「暫停使用」，到日子也不會自動換上
             # （畫面會寫「新版已經生效但還沒更新到」）。檔案留著當比對基準：下次官方網頁一樣少一塊，還是擋得下來
-            # 只是連不上（網路問題）就不動它
-            if i["effective"] > today and not isinstance(e, OSError):
+            # 只是連不上（網路問題）就不動它。官方還列在「下一版」的，就算今天剛好是生效日也一樣
+            if (i["effective"] > today or i in idx["next"]) and not isinstance(e, OSError):
                 versions = [{**v, "blocked": _why(e)} if v["effective"] == i["effective"] else v for v in versions]
     # 比官方「目前有效版」還新、卻不在公告裡的（撤回、延期）一律拿掉，就算日期已經到了也一樣
     official, listed = idx["current"][0]["effective"], {i["effective"] for i in issues}

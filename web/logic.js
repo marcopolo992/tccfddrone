@@ -79,7 +79,8 @@ export const between = (a, b) => Math.hypot((a.lng - b.lng) * 111320 * Math.cos(
 // 不是座標、方位寫錯（南緯、西經）、分秒超過 60、或不在臺灣附近就回傳 null
 const NUM = String.raw`(\d{1,3}(?:\.\d+)?)(?:\s*°\s*(\d{1,2}(?:\.\d+)?)\s*'(?:\s*(\d{1,2}(?:\.\d+)?)\s*"?)?)?\s*°?`;
 const STYLE = { pre: new RegExp(String.raw`([NSEW])\s*` + NUM, 'gi'), post: new RegExp(NUM + String.raw`\s*([NSEW])`, 'gi'), bare: new RegExp(NUM, 'g') };
-const tidyCoords = text => text.normalize('NFKC').trim()
+// 外層的括號、引號、句尾標點先拿掉：(N24.137, E121.276)、[121.276,24.137]、24.137,121.276。
+const tidyCoords = text => text.normalize('NFKC').replace(/[()[\]{}【】「」『』〔〕<>]/g, ' ').replace(/[。.,;、\s]+$/, '').trim()
   .replace(/北緯/g, 'N').replace(/南緯/g, 'S').replace(/東經/g, 'E').replace(/西經/g, 'W')
   .replace(/[度]/g, '°').replace(/[′’分]/g, "'").replace(/[″”秒]|''/g, '"');
 export function parseCoords(text) {
@@ -88,6 +89,8 @@ export function parseCoords(text) {
   if (!style) return null;
   const re = STYLE[style], parts = [...t.matchAll(re)];
   if (parts.length !== 2 || t.replace(re, '').replace(/[\s,;、()+]/g, '')) return null;
+  // 沒有方位字母時，兩個數字中間一定要有分隔（12124.137 不是 121, 24.137）
+  if (style === 'bare' && parts[1].index === parts[0].index + parts[0][0].length && !/[\s°]$/.test(parts[0][0])) return null;
   const val = m => {
     const [h = '', d, mi, sec] = style === 'pre' ? [m[1], m[2], m[3], m[4]] : style === 'post' ? [m[4], m[1], m[2], m[3]] : ['', m[1], m[2], m[3]];
     // 度分秒：分、秒要小於 60，前一格有小數就不能再接下一格
@@ -114,11 +117,16 @@ export function looksLikeCoords(text) {
     && ((t.match(/\d+(?:\.\d+)?/g) ?? []).length >= 2 || /\d\.\d/.test(t) || /[NSEW]\s*\d|\d\s*°?\s*[NSEW]/i.test(t));
 }
 
-// 圖資裡的一筆是不是正常的範圍：Polygon／MultiPolygon、每一圈至少四個點而且都是數字、有種類
-const ringOK = r => Array.isArray(r) && r.length >= 4 && r.every(c => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]));
+// 圖資裡的一筆是不是正常的範圍：Polygon／MultiPolygon、每一圈至少四個點、都是數字、頭尾相接；
+// 種類要認得、有名稱代號、高度下限寫法正確（"SFC " 多一個空白，紅區就會被當成不是從地面起算）
+const KINDS = ['prohibited', 'restricted', 'danger', 'airport', 'airport200', 'heliport', 'park', 'county', 'port'];
+const LOWER = /^(SFC|GND|FL ?\d+|\d+ ?FT( (AMSL|AGL))?)$/;
+const ringOK = r => Array.isArray(r) && r.length >= 4 && r.every(c => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+  && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1];
 export function goodFeature(f) {
   const g = f?.geometry, p = f?.properties;
-  if (!p || typeof p.kind !== 'string' || typeof p.lower !== 'string' || !/^(Multi)?Polygon$/.test(g?.type) || !Array.isArray(g.coordinates)) return false;
+  if (!p || !KINDS.includes(p.kind) || typeof p.id !== 'string' || !p.id || typeof p.lower !== 'string' || !LOWER.test(p.lower)
+    || !/^(Multi)?Polygon$/.test(g?.type) || !Array.isArray(g.coordinates)) return false;
   const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
   return polys.length > 0 && polys.every(poly => Array.isArray(poly) && poly.length > 0 && poly.every(ringOK));
 }

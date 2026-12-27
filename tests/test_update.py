@@ -200,6 +200,23 @@ class UpdateTest(unittest.TestCase):
         self.assertIsNone(s["error"])
         self.assertFalse(any(v.get("blocked") for v in s["versions"]))
 
+    def test_blocked_issue_does_not_hide_the_good_baseline(self):
+        # 12/24 更正加了 RCR9；1/21、2/18 都沒有 RCR9：2/18 不能只跟暫停使用的 1/21 比就通過
+        self.site.index = index("2026-12-24", ["2027-01-21", "2027-02-18"])
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertEqual([bool(v.get("blocked")) for v in s["versions"]], [False, True, True])
+        self.assertIn("2027-02-18", s["error"].replace("AMDT 02/27", "2027-02-18"))
+
+    def test_next_issue_failing_on_its_effective_day_is_blocked(self):
+        # 1/20 先抓好 1/21 版；1/21 當天官方首頁還把它列為下一版，才發現 12/24 更正加了 RCR9：1/21 版不能換上
+        self.run_update("2027-01-20")
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        s = self.run_update("2027-01-21")["restricted"]
+        self.assertIn("少了 RCR9", s["error"])
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2027-01-21").get("blocked"))
+
     def test_network_error_does_not_block_next_issue(self):
         self.run_update()
         self.site.down = True

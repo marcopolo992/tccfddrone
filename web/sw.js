@@ -27,8 +27,18 @@ const COMPLETE = new URL('data/status.json?complete=1', self.registration.scope)
 const STATUS = new URL('data/status.json', self.registration.scope).href;
 const fileURL = f => new URL('data/' + encodeURIComponent(f), self.registration.scope).href;
 const listed = status => Object.values(status?.sources ?? {}).flatMap(s => (s.versions ?? []).map(v => v.file));
-// 清單的新舊：看裡面最近一次檢查的時間（都是臺灣時間的 ISO 字串，直接比大小）
+// 清單的新舊：看裡面最近一次檢查的時間（都是臺灣時間的 ISO 字串，直接比大小；沒有時間的算最舊）
 const stamp = st => Object.values(st?.sources ?? {}).map(s => String(s?.last_try ?? '')).sort().at(-1) ?? '';
+// 清單（status.json、完整版清單）的讀、比、寫一次只做一件，兩個同時進行的請求才不會互相蓋掉
+let queue = Promise.resolve();
+const inTurn = job => { const run = queue.then(job); queue = run.catch(() => {}); return run; };
+// 只在比已存的新（或一樣新）時才存；回傳實際存著、比較新的那份
+const putNewer = (cache, url, st) => inTurn(async () => {
+  const saved = await cache.match(url).then(r => r?.json()).catch(() => null);
+  if (saved && stamp(saved) > stamp(st)) return saved;
+  await cache.put(url, new Response(JSON.stringify(st), { headers: { 'Content-Type': 'application/json', 'X-Fetched': String(Date.now()) } }));
+  return st;
+});
 
 // 畫面確認新版圖資都下載完整後才清舊檔；清單上（新版、上一份完整版）用得到的都留著
 async function prune(cache, complete) {
@@ -48,11 +58,42 @@ self.addEventListener('message', e => {
     const cache = await caches.open(DATA_CACHE), files = Array.isArray(e.data.files) ? e.data.files : [];
     if (!files.length) return reply(false);
     for (const f of files) if (!(await cache.match(fileURL(f)))) return reply(false);
-    await cache.put(COMPLETE, new Response(JSON.stringify(e.data.status), { headers: { 'Content-Type': 'application/json', 'X-Fetched': String(Date.now()) } }));
+    // 比較晚送到的舊訊息不能蓋掉比較新的完整版清單
+    if (await putNewer(cache, COMPLETE, e.data.status) !== e.data.status) return reply(false);
     await prune(cache, e.data.status);
     reply(true);
   })().catch(() => reply(false)));
 });
+
+// 把網路上拿到的存起來，回傳要交給畫面的回應
+async function keep(cache, req, r, url, wx) {
+  // 記下抓取時間，離線時拿出來，畫面才知道它多舊
+  const body = await r.clone().blob(), h = new Headers(r.headers);
+  h.delete('Content-Encoding'); h.delete('Content-Length'); h.set('X-Fetched', String(Date.now()));
+  if (req.url === STATUS) {
+    // 兩次重讀同時進行、舊的那次比較晚回來：不能用舊清單蓋掉已經存好的新清單，也交給畫面比較新的那份
+    const st = await body.text().then(JSON.parse).catch(() => null);
+    if (!st?.sources) return r;
+    const got = await putNewer(cache, STATUS, st);
+    return got === st ? r : new Response(JSON.stringify(got), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  // 圖資檔看起來壞掉（不是 JSON、沒有範圍）就不存，免得蓋掉裝置裡原本完好的那份；裝置裡有完好的就交那份
+  if (url.pathname.endsWith('.geojson')) {
+    const ok = await body.text().then(t => { const g = JSON.parse(t); return Array.isArray(g?.features) && g.features.length > 0; }).catch(() => false);
+    if (!ok) {
+      const old = await cache.match(req);
+      if (!old) return r;
+      const oh = new Headers(old.headers); oh.set('X-Offline', '1');
+      return new Response(old.body, { status: 200, headers: oh });
+    }
+  }
+  await cache.put(req, new Response(body, { status: 200, headers: h }));
+  if (wx) {   // 看過的地點只留最近 20 個
+    const old = (await cache.keys()).filter(k => new URL(k.url).hostname === WX_HOST);
+    await Promise.all(old.slice(0, -20).map(k => cache.delete(k)));
+  }
+  return r;
+}
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
@@ -73,21 +114,9 @@ self.addEventListener('fetch', e => {
       // 圖資檔有好幾 MB，網路慢的時候要多等一下；其他檔案 8 秒等不到就先用存起來的
       const r = await fetch(e.request, { signal: AbortSignal.timeout(wx ? 12000 : url.pathname.endsWith('.geojson') ? 120000 : 8000) });
       if (r.ok) {
-        // 記下抓取時間，離線時拿出來，畫面才知道它多舊
-        const body = await r.clone().blob(), h = new Headers(r.headers);
-        h.delete('Content-Encoding'); h.delete('Content-Length'); h.set('X-Fetched', String(Date.now()));
-        let keep = true;
-        if (e.request.url === STATUS) {
-          // 兩次重讀同時進行、舊的那次比較晚回來：不能用舊清單蓋掉已經存好的新清單
-          const [mineNow, saved] = await Promise.all([body.text().then(JSON.parse).catch(() => null), cache.match(STATUS).then(o => o?.json()).catch(() => null)]);
-          keep = !!mineNow && stamp(saved) <= stamp(mineNow);
-        }
-        if (keep) await cache.put(e.request, new Response(body, { status: 200, headers: h }));
-        if (wx) {   // 看過的地點只留最近 20 個
-          const old = (await cache.keys()).filter(k => new URL(k.url).hostname === WX_HOST);
-          await Promise.all(old.slice(0, -20).map(k => cache.delete(k)));
-        }
-        return r;
+        // 存進裝置失敗（例如手機空間不夠）也照樣把剛下載的交給畫面；存不存得進去，畫面會由「完整版」確認知道
+        try { return await keep(cache, e.request, r, url, wx); }
+        catch { return r; }
       }
       // 網站暫時壞掉（404、500、503）也改用存起來的那份；沒存過才把錯誤交給畫面
       return await fallback(new Error(String(r.status))).catch(() => r);

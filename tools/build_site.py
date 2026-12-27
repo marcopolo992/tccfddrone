@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA, WEB, OUT = ROOT / "空域圖資", ROOT / "web", ROOT / "_site"
 SAFE = re.compile(r"[^/\\:?#]+\.geojson")
 REQUIRED = ("zones", "restricted")
+LOWER = re.compile(r"SFC|GND|FL ?\d+|\d+ ?FT(?: (?:AMSL|AGL))?")   # 高度下限的寫法；多一個空白都不行，不然紅區會被當成不是從地面起算
 KINDS = {"prohibited", "restricted", "danger", "airport", "airport200", "heliport", "park", "county", "port"}
 TW = dt.timezone(dt.timedelta(hours=8))
 SCHEDULE = "每天自動檢查兩次（清晨 4 點、中午 12 點左右），有新版會自己換上。"
@@ -48,7 +49,7 @@ def files(status):
     return names
 
 
-def check(name, body, v):
+def check(name, body, v, key=None):
     """圖資檔要是完整的：清單欄位齊全、格式對、每筆都是面、筆數和內容摘要都跟清單上寫的一樣。不對就丟出錯誤。"""
     if not all(v.get(k) for k in ("count", "sha", "effective")):
         raise ValueError(f"{name} 在清單上缺了筆數、摘要或生效日")
@@ -61,8 +62,9 @@ def check(name, body, v):
         if not shape_ok(f.get("geometry") if isinstance(f, dict) else None):
             raise ValueError(f"{name} 裡有不是正常範圍（面）的資料")
         # 判斷燈號要用到的欄位都要在；限航區每筆的生效日要跟清單上的一樣
-        if not isinstance(p, dict) or p.get("kind") not in KINDS or not isinstance(p.get("id"), str) \
-                or not isinstance(p.get("lower"), str) or p.get("effective", v["effective"]) != v["effective"]:
+        if not isinstance(p, dict) or p.get("kind") not in KINDS or not isinstance(p.get("id"), str) or not p["id"] \
+                or not isinstance(p.get("lower"), str) or not LOWER.fullmatch(p["lower"]) \
+                or p.get("effective", None if key == "restricted" else v["effective"]) != v["effective"]:
             raise ValueError(f"{name} 裡有缺欄位或欄位不對的資料")
     if len(feats) != v["count"]:
         raise ValueError(f"{name} 應該有 {v['count']} 筆，實際 {len(feats)} 筆")
@@ -95,10 +97,10 @@ def restore(site, get=get, first=False):
             return
         raise
     DATA.mkdir(exist_ok=True)
-    versions = {v["file"]: v for s in status.get("sources", {}).values() for v in s.get("versions", [])}
+    versions = {v["file"]: (k, v) for k, s in status.get("sources", {}).items() for v in s.get("versions", [])}
     for name in files(status):
         body = get(site + "data/" + urllib.parse.quote(name), 40_000_000)
-        check(name, body, versions[name])   # 網站上的檔壞了就停下來，不要拿壞檔當比對基準
+        check(name, body, versions[name][1], versions[name][0])   # 網站上的檔壞了就停下來，不要拿壞檔當比對基準
         (DATA / name).write_bytes(body)
     for k in ("manual", "schedule"):
         status.pop(k, None)
@@ -114,7 +116,7 @@ def usable(status, today):
         keep = []
         for v in src.get("versions", []):
             try:
-                check(v["file"], (DATA / v["file"]).read_bytes(), v)
+                check(v["file"], (DATA / v["file"]).read_bytes(), v, key)
                 keep.append(v)
             except (OSError, ValueError) as e:
                 print(f"略過 {v['file']}：{e}")
@@ -141,7 +143,7 @@ def tried(status, now, since=None, hours=2):
         t = status.get("sources", {}).get(key, {}).get("last_try")
         try:
             at = dt.datetime.fromisoformat(t) if t else None
-            ok = at is not None and at <= now + dt.timedelta(minutes=5) and (at >= since if since else now - at < dt.timedelta(hours=hours))
+            ok = at is not None and at <= now and (at >= since if since else now - at < dt.timedelta(hours=hours))
         except (TypeError, ValueError):
             ok = False
         if not ok:

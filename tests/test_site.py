@@ -12,9 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import build_site as b
 
 
-def geo(n):
+def geo(n, effective=None):
+    more = {"effective": effective} if effective else {}   # 限航區每一筆都帶生效日
     return {"type": "FeatureCollection", "features": [
-        {"type": "Feature", "properties": {"id": f"A{i}", "kind": "county", "lower": "SFC"},
+        {"type": "Feature", "properties": {"id": f"A{i}", "kind": "restricted" if effective else "county", "lower": "SFC", **more},
          "geometry": {"type": "Polygon", "coordinates": [[[121, 24], [121.1, 24], [121.1, 24.1], [121, 24]]]}} for i in range(n)]}
 
 
@@ -37,7 +38,7 @@ class Site(unittest.TestCase):
         b.DATA, b.WEB, b.OUT = root / "data", root / "web", root / "_site"
         b.WEB.mkdir()
         (b.WEB / "index.html").write_text("x")
-        self.geo = {"空拍機紅黃區_ab.geojson": geo(3), "限航區_1.geojson": geo(2), "限航區_2.geojson": geo(4)}
+        self.geo = {"空拍機紅黃區_ab.geojson": geo(3), "限航區_1.geojson": geo(2, "2026-01-01"), "限航區_2.geojson": geo(4, "2099-01-01")}
         self.status = {"sources": {"zones": {"versions": [ver("空拍機紅黃區_ab.geojson", self.geo["空拍機紅黃區_ab.geojson"])]},
                                    "restricted": {"versions": [ver("限航區_1.geojson", self.geo["限航區_1.geojson"]),
                                                                ver("限航區_2.geojson", self.geo["限航區_2.geojson"], "2099-01-01")]}},
@@ -85,7 +86,7 @@ class Site(unittest.TestCase):
         self.assertTrue((b.OUT / "index.html").exists())
 
     def test_restore_refuses_broken_files(self):
-        for broken in (b'{"type":"FeatureCollection","features":[]}', json.dumps(geo(1)).encode(), b"not json"):
+        for broken in (b'{"type":"FeatureCollection","features":[]}', json.dumps(geo(1, "2026-01-01")).encode(), b"not json"):
             files = self.files()
             files[q("限航區_1.geojson")] = broken
             with self.assertRaises(ValueError):
@@ -131,16 +132,25 @@ class Site(unittest.TestCase):
             "不是數字": lambda f: f["geometry"].update(coordinates=[[[121, 24], [121.1, "24"], [121.1, 24.1], [121, 24]]]),
             "缺種類": lambda f: f["properties"].pop("kind"),
             "生效日不同": lambda f: f["properties"].update(effective="2025-01-01"),
+            "高度多一個空白": lambda f: f["properties"].update(lower="SFC "),
+            "代號空白": lambda f: f["properties"].update(id=""),
         }
         for why, change in cases.items():
             with self.subTest(why):
                 g = broken(change)
                 with self.assertRaises(ValueError):
                     b.check("x.geojson", json.dumps(g).encode(), ver("x.geojson", g))
+        # 限航區每一筆都要寫生效日
+        g = geo(2)
+        with self.assertRaises(ValueError):
+            b.check("x.geojson", json.dumps(g).encode(), ver("x.geojson", g), "restricted")
+        g = geo(2, "2026-01-01")
+        b.check("x.geojson", json.dumps(g).encode(), ver("x.geojson", g), "restricted")
 
     def test_blocked_version_is_never_today_version(self):
         # 3/1 那版沒通過檢查、暫停使用：到了 3/1 手上只有 1 月那版，不發布（網站維持上一版）
-        self.status["sources"]["restricted"]["versions"][1].update(effective="2026-03-01", blocked="少了 RCR9")
+        self.geo["限航區_2.geojson"] = geo(4, "2026-03-01")
+        self.status["sources"]["restricted"]["versions"][1] = {**ver("限航區_2.geojson", self.geo["限航區_2.geojson"], "2026-03-01"), "blocked": "少了 RCR9"}
         self.status["sources"]["restricted"]["announced"] = [{"effective": "2026-01-01"}, {"effective": "2026-03-01"}]
         self.save()
         b.build("2026-02-01")                                  # 還沒到日子：照常發布，暫停的檔也帶著（下次比對要用）
@@ -184,7 +194,7 @@ class Site(unittest.TestCase):
         self.save()
         with self.assertRaises(SystemExit):
             b.build("2026-06-01", ci=True, now=now)
-        self.status["sources"]["zones"]["last_try"] = "2099-01-01T00:00:00+08:00"   # 比現在還晚：不算
+        self.status["sources"]["zones"]["last_try"] = "2026-06-01T12:00:01+08:00"   # 比現在還晚（就算只晚一秒）：不算
         self.save()
         with self.assertRaises(SystemExit):
             b.build("2026-06-01", ci=True, now=now)

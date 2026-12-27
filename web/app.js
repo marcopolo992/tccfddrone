@@ -23,11 +23,12 @@ async function getJSON(url) {
 
 // ---- 讀圖資 ----
 // 每次重讀都拿一個號碼；慢的舊請求晚回來，不能蓋掉新的結果
-// loadingDay：正在幫哪一天重讀（過了午夜，讀比較久時不要每分鐘又重來一次）
-let loadRound = 0, loadingDay = null;
+// loading：正在幫哪一天重讀、是第幾次（過了午夜讀比較久時不要每分鐘重來；被別的重讀取代了就不算）
+// latest：最近一次拿到的官方清單（原樣，不含回退）。讀不到清單時拿它重算，回退的原因才不會不見
+let loadRound = 0, loading = null, latest = null;
 async function load() {
   const mine = ++loadRound, now = new Date(), day = twDate(now);
-  loadingDay = day;
+  loading = { day, mine };
   if (!state.ready) { $('datanote').hidden = false; $('datanote').firstChild.textContent = '空域圖資讀取中…'; }
   let st = null, offline = false, prev = null, note = '';
   try { [st, offline] = await getJSON('data/status.json'); } catch { /* 下面改用別份 */ }
@@ -36,23 +37,35 @@ async function load() {
   if (!prev?.sources) prev = null;
   if (mine !== loadRound) return;
   if (!st?.sources) {
-    note = status ? '剛剛重讀圖資沒成功，先用之前讀到的版本（日期見下方）。'
+    note = latest ? '剛剛重讀圖資沒成功，先用之前讀到的版本（日期見下方）。'
       : prev ? '讀不到最新的圖資清單，先用這台裝置上次完整下載的版本（日期見下方）。' : '讀不到圖資。第一次使用要先連上網路。';
-    st = status ?? prev;
+    st = latest ?? prev;
   }
-  await apply(st, offline, mine, prev, now, note);
-  if (mine !== loadRound) return;
-  loadingDay = null;
-  if (twDate() !== day) load();   // 讀的時候剛好過了午夜：用新的日期再選一次版本
+  try { await apply(st, offline, mine, prev, now, note); }
+  catch (e) {
+    // 清單格式怪到算不出來：不能留著上一次的結論，改成「圖資不能當準」
+    if (mine !== loadRound) return;
+    const bad = { level: 'bad', active: null, text: `圖資清單看不懂（${e.message}）` };
+    state = { fresh: { zones: bad, restricted: { ...bad } }, features: [...parks ?? []], ready: true, offline };
+    reloadNote = '圖資清單看不懂，這次的結果不能當準，請按「重新讀取」或看官方圖台。';
+    show();
+  }
+  if (mine === loadRound && twDate() !== day) load();   // 讀的時候剛好過了午夜：用新的日期再選一次版本
 }
 
-// 這台裝置存好離線圖資了沒（給畫面顯示；離線快取確認每個檔都在才算）
-let offlineReady = false;
+// 換上新結果時三塊分開畫：圖資日期或地圖畫不出來，燈號照樣要更新
+function show() {
+  for (const draw of [renderDates, renderZones]) try { draw(); } catch (e) { console.error(e); }
+  renderVerdict();
+}
+
+// 這台裝置存好的是哪一份清單的離線圖資（離線快取確認每個檔都在才算；畫面上的清單換了就不算）
+let offlineFor = null;
 function tellOffline(st, files) {
   const sw = navigator.serviceWorker?.controller;
   if (!sw || !files.length) return;
   const ch = new MessageChannel();
-  ch.port1.onmessage = e => { if (e.data?.ok) { offlineReady = true; if (status === st) renderDates(); } };
+  ch.port1.onmessage = e => { if (e.data?.ok) { offlineFor = st; if (status === st) try { renderDates(); } catch { /* 下次重讀再畫 */ } } };
   sw.postMessage({ type: 'complete', status: st, files }, [ch.port2]);
 }
 
@@ -79,6 +92,16 @@ async function fetchSource(src, key, now) {
   return { f, feats: got[files.indexOf(f.active)], all: got.every(Boolean), files: files.map(v => v.file) };
 }
 
+// 回退用的舊清單，只能用新清單還認得的版本：新清單標成暫停使用的、已經撤掉的，舊清單裡那份也不能用
+// 新清單公告的生效日也照新清單算，今天該生效的新版沒拿到就是「不能當準」
+function trusted(back, src) {
+  const now = (src?.versions ?? []).filter(v => !v.blocked), first = src?.versions?.[0]?.effective;
+  if (!first) return back;
+  const files = new Set(now.map(v => v.file)), days = new Set(now.map(v => v.effective));
+  return { ...back, announced: src.announced ?? back.announced,
+    versions: (back.versions ?? []).filter(v => !v.blocked && (files.has(v.file) || days.has(v.effective) || v.effective < first)) };
+}
+
 // 先在旁邊把新的一份完整算好，確定是最新一次重讀才一次換上畫面
 // 哪一項新版沒下載完整，就只有那一項改用上次完整下載的版本；讀到的新資料（例如新的紅區）一定留著
 async function apply(st, offline, mine, prev, now = new Date(), note = '') {
@@ -90,7 +113,7 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
     let r = await fetchSource(src, key, now), use = src;
     const back = prev?.sources?.[key];
     if (!r.feats && back && JSON.stringify(back) !== JSON.stringify(src)) {
-      const b = await fetchSource(back, key, now);
+      const b = await fetchSource(trusted(back, src), key, now);
       if (b.feats) {
         // 新清單上今天該用的版本比較新，卻沒下載到：等於今天生效的新版沒拿到，不能當準
         const newer = r.f.active && r.f.active.effective > b.f.active.effective;
@@ -107,12 +130,13 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
   // 民航局圖台的國家公園讀不到時，改用跟程式一起放的範圍檔
   if (!features.some(f => f.properties.kind === 'park')) features.push(...parks ?? []);
   if (mine !== loadRound) return;
+  latest = st?.sources ? st : latest;
   status = st && { ...st, sources: { ...st.sources, ...sources } };
   today = twDate(now); state = { fresh, features, ready: true, offline };
   reloadNote = note || (fell.length ? `${fell.join('、')}的新版沒下載完整，先用這台裝置上次完整下載的版本（日期見下方）。` : '');
   // 這一版每個要用的檔都下載完整了，才告訴離線快取「這一版可以留著當備援、更舊的可以清」
   if (complete && !fell.length) tellOffline(status, files);
-  renderDates(); renderZones(); renderVerdict();
+  show();
 }
 
 // ---- 圖資日期 ----
@@ -130,7 +154,7 @@ function renderDates() {
   $('datanote').hidden = !note; $('datanote').firstChild.textContent = note;
   if (reloadNote) $('sync').textContent = reloadNote;
   else if (status) $('sync').textContent = (offline ? '現在離線，用的是這台裝置裡存的圖資。' : status.schedule ?? '每天自動檢查一次，有新版會自己換上。')
-    + (offlineReady && !offline ? '這台裝置已經存好離線用的圖資，沒訊號也能看。' : '');
+    + (offlineFor === status && !offline ? '這台裝置已經存好離線用的圖資，沒訊號也能看。' : '');
 
   $('sources').replaceChildren(...Object.keys(LABEL).map(key => {
     const src = status?.sources?.[key] ?? {}, f = fresh[key], box = el('div', '', { className: 'src' });
@@ -340,10 +364,12 @@ function skyReasons(w, sun, limit) {
 // 判斷卡上的幾行摘要：每次都在同一個位置，熟了掃一眼就好
 function summaryRows({ v, w, sun, ready, limit, known }) {
   const red = v.near.find(n => n.f.properties.kind !== 'park' && blocks(n.f)), cond = v.near.find(n => n.f.properties.kind !== 'park' && !blocks(n.f));
+  const park = v.near.find(n => n.f.properties.kind === 'park');
   const m = n => `${Math.round(n.d / 10) * 10} 公尺`;
+  const redNear = red && !v.edge.includes(red.f) ? `，約 ${m(red)}外有禁飛範圍` : '';
   const air = !ready ? '讀取中…' : v.stale ? '圖資不能當準' : v.light === 'red' ? (v.hits.some(blocks) ? '⛔ 在禁飛範圍裡' : '⛔ 在禁飛範圍邊界上')
-    : v.edge.length ? '⚠️ 在管制範圍邊界上' : v.hits.length ? (v.hits.every(f => f.properties.kind === 'park') ? '⚠️ 在國家公園裡' : '⚠️ 在有限制的範圍裡')
-    : red || cond ? '⚠️ ' + [red && `約 ${m(red)}外有禁飛範圍`, cond && `約 ${m(cond)}外有有條件的範圍`].filter(Boolean).join('，') : '沒碰到已知管制範圍';
+    : v.edge.length ? '⚠️ 在管制範圍邊界上' + redNear : v.hits.length ? (v.hits.every(f => f.properties.kind === 'park') ? '⚠️ 在國家公園裡' : '⚠️ 在有限制的範圍裡') + redNear
+    : red || cond || park ? '⚠️ ' + [red && `約 ${m(red)}外有禁飛範圍`, cond && `約 ${m(cond)}外有有條件的範圍`, park && `約 ${m(park)}外有國家公園`].filter(Boolean).join('，') : '沒碰到已知管制範圍';
   const model = $('model').value === 'own' ? '自己填的' : MODELS.find(m => m[0] === $('model').value)?.[1];
   return [
     ['空域', air],
@@ -364,6 +390,9 @@ function renderVerdict() {
     $('verdict-tag').textContent = TAGS.data; $('verdict-tag').hidden = false;
     $('verdict-title').textContent = '畫面算不出結果，先別靠這個工具';
     $('summary').hidden = true; $('summary').dataset.key = '';
+    $('verdict-where').textContent = `${here.lat.toFixed(5)}, ${here.lng.toFixed(5)}`;
+    $('official').href = `${OFFICIAL}&center=${here.lng.toFixed(6)},${here.lat.toFixed(6)}&level=13`; $('official').hidden = false;
+    $('copy').hidden = true; $('copied').textContent = '';
     $('reasons').replaceChildren(el('li', `出了點問題（${e.message}）。請按「重新讀取」，或直接看民航局官方圖台。`, { className: 'red' }));
     lastText = '';
   }
@@ -416,7 +445,7 @@ function drawVerdict() {
   // 附近的管制範圍：最近的一處寫出來，其他收起來
   // 附近的管制範圍：最近的禁飛範圍、最近的有條件範圍各寫一行，全部的清單收起來（禁飛的排前面）
   const near = v.near.filter(n => n.f.properties.kind !== 'park' && !v.edge.includes(n.f));
-  const nearPark = v.near.find(n => n.f.properties.kind === 'park' && !v.hits.includes(n.f));
+  const nearParks = v.near.filter(n => n.f.properties.kind === 'park' && !v.hits.includes(n.f));
   const m = n => `${Math.round(n.d / 10) * 10} 公尺`;
   if (near.length) {
     const li = el('li'), red = near.filter(n => blocks(n.f)), cond = near.filter(n => !blocks(n.f));
@@ -430,14 +459,14 @@ function drawVerdict() {
     }
     items.push(li);
   }
-  if (nearPark) items.push(el('li', `${m(nearPark)}外是${nearPark.f.properties.name}，飛進去要另外向管理處申請。`));
+  for (const n of nearParks) items.push(el('li', `${m(n)}外是${n.f.properties.name}，飛進去要另外向管理處申請。`));
   if (fort) {
     const li = el('li');
     li.append(el('strong', `約 ${(fort.d / 1000).toFixed(1)} 公里外是要塞堡壘：${fort.name}`), el('p', '國防部公告的要塞堡壘附近，沒經過許可就拍攝、測量有刑責。這裡標的位置只是大概，實際範圍要先問國防部。'));
     items.push(li);
   }
   if (ready && !v.hits.length && !v.edge.length && !v.stale) items.push(el('li', (warned.length ? '用手上這版圖資看，' : '')
-    + `起飛點沒落在民航局圖台上的禁飛區、限航區、機場、商港或國家公園裡${reach() ? `，${reach() >= 1000 ? reach() / 1000 + ' 公里' : reach() + ' 公尺'}內${near.length || nearPark ? '有上面列的範圍' : '也沒有'}` : ''}。飛行路線和作業範圍要另外確認，起飛前請對一下官方圖台。`));
+    + `起飛點沒落在民航局圖台上的禁飛區、限航區、機場、商港或國家公園裡${reach() ? `，${reach() >= 1000 ? reach() / 1000 + ' 公里' : reach() + ' 公尺'}內${near.length || nearParks.length ? '有上面列的範圍' : '也沒有'}` : ''}。飛行路線和作業範圍要另外確認，起飛前請對一下官方圖台。`));
   items.push(...sky.filter(r => r[0] !== 'red').map(([lv, t]) => el('li', t, { className: lv })));
 
   // 每分鐘會重算一次；內容沒變就別重畫，免得展開的說明被收起來、報讀軟體一直念
@@ -618,13 +647,12 @@ $('locate').onclick = () => {
 $('refresh').onclick = async () => {
   const b = $('refresh'); b.disabled = true; b.textContent = '檢查中…';
   let msg = '';
-  const mine = ++loadRound;   // 送出前就拿號碼：比它晚開始的重讀先回來，就以那個為準
   try {
     const r = await fetch('api/update', { method: 'POST', headers: { 'X-Requested-With': 'app' } });
     if (!r.ok) throw 0;
     const st = await r.json();
-    await apply(st, false, mine, null);
-    if (mine !== loadRound) return;
+    // 更新完照一般流程重讀一次：清單會經過離線快取存起來，之後沒訊號時才不會拿到更新前的舊清單
+    await load();
     msg = Object.values(st.sources ?? {}).some(s => s.error) ? '檢查完了，但有項目沒成功，原因寫在下面。' : '檢查完了。';
   } catch { msg = '連不上伺服器，先用手上的圖資。'; }
   finally { b.disabled = false; b.textContent = '立即檢查'; }
@@ -635,7 +663,7 @@ $('refresh').onclick = async () => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); tick(); } });
 // 時間一直走：日落、過了整點、氣象變舊都要跟著改
 // 過了午夜要馬上換成當天生效的版本（例如 00:00 生效的新限航區），不等半小時一次的重讀
-const tick = () => { if (twDate() !== today && loadingDay !== twDate()) load(); if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };
+const tick = () => { if (twDate() !== today && !(loading?.day === twDate() && loading.mine === loadRound)) load(); if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };
 setInterval(tick, 60000);
 setInterval(load, 30 * 60000);
 
