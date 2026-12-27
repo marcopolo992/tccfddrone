@@ -219,12 +219,47 @@ class UpdateTest(unittest.TestCase):
                          [("2026-12-24", False), ("2027-01-21", True), ("2027-02-18", True)])
 
     def test_zone_without_name_is_not_stored(self):
-        # 新的一筆紅區沒有名稱（代號）：整份先不採用、記成沒成功，不能存進去之後在發布時被悄悄丟掉
+        # 新的一筆紅區沒有名稱（代號）：整份先不採用、記成沒成功，不能存進去之後在發布時被悄悄丟掉；
+        # 官方的新更新日期要記下來，手機才知道已經有新版、手上的不能當準
         first = self.run_update()["zones"]
         self.site.gis.layers["UAV_fs/FeatureServer/3"].append((row("  "), square(119.6, 23.5)))
+        self.site.gis.edited = dt.datetime(2026, 12, 26, 8, tzinfo=air.TW)
         s = self.run_update("2026-12-26")["zones"]
         self.assertIn("欄位不完整", s["error"])
-        self.assertEqual(s["versions"], first["versions"])
+        self.assertEqual([v["file"] for v in s["versions"]], [v["file"] for v in first["versions"]])
+        self.assertEqual(s["announced"], [{"effective": "2026-12-26"}])
+
+    def test_withdrawn_middle_issue_is_not_a_baseline(self):
+        # 原本有 12/24、1/15、1/21 三版；官方撤回 1/15、12/24 更正加了 RCR9、1/21 沒有 RCR9：
+        # 1/21 不能拿撤回的 1/15（也沒有 RCR9）當比對基準就通過
+        self.site.index = index("2026-12-24", ["2027-01-15", "2027-01-21"])
+        self.run_update()
+        self.site.index = index("2026-12-24", ["2027-01-21"])
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertEqual([(v["effective"], bool(v.get("blocked"))) for v in s["versions"]],
+                         [("2026-12-24", False), ("2027-01-21", True)])
+
+    def test_current_issue_missing_an_area_is_blocked(self):
+        # 1/20 先抓好的 1/21 版有 RCR9；1/21 生效當天官方網頁上的 1/21 版少了 RCR9：已經是目前版也要暫停，不能當成最新
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)]), "2027_01_21": enr([*AREAS, area("RCR9", CIRCLE)])}
+        self.run_update("2027-01-20")
+        self.site.index = index("2027-01-21")
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        s = self.run_update("2027-01-21")["restricted"]
+        self.assertIn("少了 RCR9", s["error"])
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2027-01-21").get("blocked"))
+        self.assertFalse(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
+    def test_every_version_carries_file_digest(self):
+        s = self.run_update()
+        for src in s.values():
+            for v in src["versions"]:
+                self.assertEqual(v["file_sha"], air.file_sha((self.dir / v["file"]).read_bytes()))
+
+    def test_fullwidth_digits_are_not_a_height(self):
+        self.assertIsNone(air.LOWER.fullmatch("\uff10 FT AGL"))
+        self.assertTrue(air.LOWER.fullmatch("0 FT AGL"))
 
     def test_next_issue_failing_on_its_effective_day_is_blocked(self):
         # 1/20 先抓好 1/21 版；1/21 當天官方首頁還把它列為下一版，才發現 12/24 更正加了 RCR9：1/21 版不能換上

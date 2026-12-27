@@ -198,6 +198,26 @@ class Site(unittest.TestCase):
             b.build("2026-06-01")
         self.assertIn("空拍機紅黃區_new.geojson", str(e.exception))
 
+    def test_version_without_date_is_skipped_not_crash(self):
+        del self.status["sources"]["restricted"]["versions"][1]["effective"]
+        self.save()
+        b.build("2026-06-01")
+        out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual([v["file"] for v in out["sources"]["restricted"]["versions"]], ["限航區_1.geojson"])
+
+    def test_published_versions_carry_file_digest_and_mismatch_is_refused(self):
+        self.save()
+        b.build("2026-06-01")
+        out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
+        for src in out["sources"].values():
+            for v in src["versions"]:
+                self.assertEqual(v["file_sha"], hashlib.sha256((b.OUT / "data" / v["file"]).read_bytes()).hexdigest())
+        # 清單上的位元組摘要跟檔案對不起來：當成壞檔
+        self.status["sources"]["zones"]["versions"][0]["file_sha"] = "0" * 64
+        self.save()
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01")
+
     def test_restore_refuses_empty_list(self):
         # 網站回了正常的 JSON，卻少了禁飛區或限航區：不接，免得更新程式從頭抓、失去比對基準
         for broken in ({"sources": {}}, {"sources": {"zones": self.status["sources"]["zones"]}},

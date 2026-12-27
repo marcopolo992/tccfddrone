@@ -69,7 +69,7 @@ def check(name, body, v, key=None):
     if len(feats) != v["count"]:
         raise ValueError(f"{name} 應該有 {v['count']} 筆，實際 {len(feats)} 筆")
     sha = hashlib.sha256(json.dumps(geo, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
-    if sha != v["sha"]:
+    if sha != v["sha"] or (v.get("file_sha") and air.file_sha(body) != v["file_sha"]):
         raise ValueError(f"{name} 的內容跟清單上的摘要對不起來")
 
 
@@ -102,7 +102,8 @@ def usable(status, today):
     """只留下檔案在、而且完整的版本；禁飛區、限航區今天都要有能用的一版，不然就不發布。"""
     files(status)   # 先擋掉怪檔名
     problems, warns = [], []
-    pick = lambda vs: [v for v in vs if v["effective"] <= today and not v.get("blocked")][-1:]
+    pick = lambda vs: [v for v in vs if isinstance(v, dict) and isinstance(v.get("effective"), str)
+                       and v["effective"] <= today and not v.get("blocked")][-1:]
     for key, src in status.get("sources", {}).items():
         meant, keep = pick(src.get("versions", [])), []
         for v in src.get("versions", []):
@@ -161,6 +162,10 @@ def build(today=None, ci=False, now=None, since=None):
     (OUT / "data").mkdir()
     for name in files(status):
         shutil.copy2(DATA / name, OUT / "data" / name)
+    # 每個檔的位元組摘要（手機和離線快取用來確認下載到的就是清單上那份）
+    for src in status["sources"].values():
+        for v in src["versions"]:
+            v["file_sha"] = air.file_sha((OUT / "data" / v["file"]).read_bytes())
     status.update(manual=False, schedule=SCHEDULE)
     (OUT / "data" / "status.json").write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
     (OUT / ".nojekyll").write_text("")

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { goodFeature, sha256hex } from '../web/logic.js';
 
 const SCOPE = 'https://x.github.io/r/';
 const CODE = readFileSync(new URL('../web/sw.js', import.meta.url), 'utf8');
@@ -26,7 +27,9 @@ function world() {
   };
   const w = { stores, caches, net: async () => { throw new TypeError('offline'); } };
   const self = { registration: { scope: SCOPE }, addEventListener: (t, f) => { handlers[t] = f; }, skipWaiting() {}, clients: { claim: async () => {} } };
-  vm.runInNewContext(CODE, { self, caches, location: new URL(SCOPE), fetch: (...a) => w.net(...a), Response, Headers, URL, AbortSignal, Promise, JSON, String, Date, Set, Array, Number });
+  self.crypto = globalThis.crypto;
+  w.ctx = { self, caches, location: new URL(SCOPE), fetch: (...a) => w.net(...a), Response, Headers, URL, AbortSignal, Promise, JSON, String, Date, Set, Array, Number, Object, TextDecoder, Uint8Array, crypto: globalThis.crypto };
+  vm.runInNewContext(CODE, w.ctx);
   w.run = async (type, e = {}) => { let p; handlers[type]({ ...e, waitUntil: x => { p = x; }, respondWith: x => { p = x; } }); return p; };
   w.get = url => w.run('fetch', { request: { url, method: 'GET' } });
   w.data = () => caches.open('tccfddrone-preflight-data');
@@ -49,7 +52,7 @@ test('換程式版本：圖資和完整清單搬過來，舊程式清掉，別�
   await old.put(SCOPE + 'app.js', new Response('old app'));
   await (await w.caches.open('someone-else')).put('k', new Response('keep'));
   await w.run('install'); await w.run('activate');
-  assert.deepEqual((await w.caches.keys()).sort(), ['someone-else', 'tccfddrone-preflight-data', 'tccfddrone-preflight-shell-8']);
+  assert.deepEqual((await w.caches.keys()).sort(), ['someone-else', 'tccfddrone-preflight-data', 'tccfddrone-preflight-shell-9']);
   const data = await w.data();
   assert.ok(await data.match(SCOPE + 'data/a.geojson'));
   assert.ok(await data.match(SCOPE + 'data/status.json?complete=1'));
@@ -132,4 +135,70 @@ test('兩個分頁同時確認完整版：舊的那次清檔，不會刪掉新�
   assert.equal((await B).ok, true);
   assert.ok(await data.match(SCOPE + 'data/b.geojson'));
   assert.equal((await (await data.match(SCOPE + 'data/status.json?complete=1')).json()).sources.zones.versions[0].file, 'b.geojson');
+});
+
+// 清單上寫著這個檔（含筆數、位元組摘要）
+const listing = async (file, body, key = 'zones', more = {}) => ({ sources: { [key]: { last_try: '2026-12-27T12:00:00+08:00',
+  versions: [{ file, count: JSON.parse(body).features.length, file_sha: await sha256hex(new TextEncoder().encode(body)), ...more }] } } });
+
+test('網址對、內容卻是別份（筆數、格式都對）：不蓋掉裝置裡的，確認完整版也不算', async () => {
+  const w = world();
+  const A = GEO(2), B = GEO(2).replace('"Z1"', '"Z9"');
+  w.net = async () => json(await listing('a.geojson', A));
+  await w.get(SCOPE + 'data/status.json');
+  w.net = async () => new Response(A, { status: 200 });
+  await w.get(SCOPE + 'data/a.geojson');
+  w.net = async () => new Response(B, { status: 200 });                   // 錯配：拿到別份
+  const r = await w.get(SCOPE + 'data/a.geojson');
+  assert.equal(await r.text(), A);
+  assert.equal(r.headers.get('X-Offline'), '1');
+  // 裝置裡的檔跟要確認的清單摘要對不起來：不算完整
+  assert.equal((await w.done(await listing('a.geojson', B), ['a.geojson'])).ok, false);
+  assert.equal((await w.done(await listing('a.geojson', A), ['a.geojson'])).ok, true);
+});
+
+test('各種壞檔都不蓋掉裝置裡完好的那份（跟畫面同一套規則）', async () => {
+  const good = GEO(2), bads = [
+    good.replace('[121,24]]]', '[121.2,24]]]'),                 // 頭尾沒接起來
+    good.replace('"kind":"county",', ''),                         // 沒有種類
+    good.replace('"lower":"SFC"', '"lower":"SFC "'),              // 高度下限多一個空白
+    GEO(3),                                                       // 筆數跟清單不一樣
+  ];
+  for (const bad of bads) {
+    const w = world();
+    w.net = async () => json({ sources: { zones: { last_try: '2026-12-27T12:00:00+08:00', versions: [{ file: 'a.geojson', count: 2 }] } } });
+    await w.get(SCOPE + 'data/status.json');
+    w.net = async () => new Response(good, { status: 200 });
+    await w.get(SCOPE + 'data/a.geojson');
+    w.net = async () => new Response(bad, { status: 200 });
+    assert.equal(await (await w.get(SCOPE + 'data/a.geojson')).text(), good, bad.slice(0, 80));
+  }
+  // 限航區：每筆的生效日要跟清單上這版一樣
+  const w = world();
+  const eff = d => GEO(1).replace('"lower":"SFC"', `"lower":"SFC","effective":"${d}"`).replace('"kind":"county"', '"kind":"restricted"');
+  w.net = async () => json({ sources: { restricted: { last_try: '2026-12-27T12:00:00+08:00', versions: [{ file: 'r.geojson', effective: '2027-01-21', count: 1 }] } } });
+  await w.get(SCOPE + 'data/status.json');
+  w.net = async () => new Response(eff('2027-01-21'), { status: 200 });
+  await w.get(SCOPE + 'data/r.geojson');
+  w.net = async () => new Response(eff('2026-12-24'), { status: 200 });
+  assert.equal(await (await w.get(SCOPE + 'data/r.geojson')).text(), eff('2027-01-21'));
+});
+
+test('離線快取的範圍檢查跟畫面的 goodFeature 判斷一致', () => {
+  const { okFeature } = world().ctx;
+  const sq = [[121, 24], [121.1, 24], [121.1, 24.1], [121, 24]];
+  const f = (p = {}, g = { type: 'Polygon', coordinates: [sq] }) => ({ type: 'Feature', geometry: g, properties: { id: 'A', kind: 'county', lower: 'SFC', ...p } });
+  const cases = [f(), f({ lower: '0 FT AGL' }), f({ lower: 'SFC ' }), f({ kind: 'x' }), f({ id: ' ' }), f({ id: 3 }), f({ lower: 'FL 50' }),
+    f({}, { type: 'MultiPolygon', coordinates: [[sq]] }), f({}, { type: 'Polygon', coordinates: [sq.slice(0, 3)] }), f({}, { type: 'Point', coordinates: [121, 24] }),
+    f({}, { type: 'Polygon', coordinates: [[...sq.slice(0, 3), [121.2, 24]]] }), null, {}];
+  for (const c of cases) assert.equal(!!okFeature(c), goodFeature(c), JSON.stringify(c));
+  for (const [c, eff] of [[f({ effective: '2027-01-21' }), '2027-01-21'], [f({ effective: '2026-12-24' }), '2027-01-21'], [f(), '2027-01-21']])
+    assert.equal(!!okFeature(c, eff), goodFeature(c, eff));
+});
+
+test('程式的版本號：index.html、app.js 的 import、sw.js 的快取清單都一樣', () => {
+  const read = f => readFileSync(new URL('../web/' + f, import.meta.url), 'utf8');
+  const v = read('index.html').match(/app\.js\?v=(\d+)/)[1];
+  assert.match(read('app.js'), new RegExp(`from './logic\\.js\\?v=${v}'`));
+  assert.ok(CODE.includes(`'app.js?v=${v}'`) && CODE.includes(`'logic.js?v=${v}'`) && CODE.includes(`'shell-${v}'`));
 });

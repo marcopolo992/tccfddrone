@@ -1,9 +1,10 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
 // 名稱帶專案前綴：同一個 github.io 網域底下可能還有別的網站，只清自己的舊快取
 // 程式（網頁本身）跟著版本換；圖資和氣象另外放，換程式版本時不會跟著被清掉
-const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-8', DATA_CACHE = PREFIX + 'data';
+const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-9', DATA_CACHE = PREFIX + 'data';
 const mine = k => k.startsWith(PREFIX);
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
+// app.js、logic.js 帶版本號（跟 index.html、app.js 的 import 一致），換版時新舊程式不會混用
+const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=9', 'logic.js?v=9', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));
@@ -41,12 +42,35 @@ async function saveNewer(cache, url, st) {
 }
 const putNewer = (cache, url, st) => inTurn(() => saveNewer(cache, url, st));
 
-// 圖資檔像不像樣：每一筆都是有代號、有高度下限的面（跟 logic.js 的 goodFeature 同方向，這裡只擋明顯壞掉的）
-const ring = r => Array.isArray(r) && r.length >= 4 && r.every(c => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]));
-const okFeature = f => typeof f?.properties?.id === 'string' && f.properties.id.trim() && typeof f.properties.lower === 'string'
-  && /^(Multi)?Polygon$/.test(f.geometry?.type) && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
-  && (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates).every(p => Array.isArray(p) && p.length > 0 && p.every(ring));
-const okGeo = g => g?.type === 'FeatureCollection' && Array.isArray(g.features) && g.features.length > 0 && g.features.every(okFeature);
+// 圖資檔要像樣才存：規則跟 logic.js 的 goodFeature 一模一樣（tests/sw.test.mjs 會拿同一批例子對兩邊）
+const KINDS = ['prohibited', 'restricted', 'danger', 'airport', 'airport200', 'heliport', 'park', 'county', 'port'];
+const LOWER = /^(SFC|GND|FL ?\d+|\d+ ?FT( (AMSL|AGL))?)$/;
+const ringOK = r => Array.isArray(r) && r.length >= 4 && r.every(c => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+  && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1];
+function okFeature(f, effective) {
+  const g = f?.geometry, p = f?.properties;
+  if (!p || !KINDS.includes(p.kind) || typeof p.id !== 'string' || !p.id.trim() || typeof p.lower !== 'string' || !LOWER.test(p.lower)
+    || (effective !== undefined && p.effective !== effective)
+    || !/^(Multi)?Polygon$/.test(g?.type) || !Array.isArray(g.coordinates)) return false;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  return polys.length > 0 && polys.every(poly => Array.isArray(poly) && poly.length > 0 && poly.every(ringOK));
+}
+// entry：清單上這個檔的那一版（知道的話）：筆數要對、限航區每筆的生效日要對
+const okGeo = (g, entry) => g?.type === 'FeatureCollection' && Array.isArray(g.features) && g.features.length > 0
+  && (entry?.v.count == null || g.features.length === entry.v.count)
+  && g.features.every(f => okFeature(f, entry?.key === 'restricted' ? entry.v.effective : undefined));
+const sha256hex = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
+// 位元組摘要對不對（清單上沒寫、或這個環境算不了，就只看格式）
+const digestOK = async (bytes, v) => !v?.file_sha || !self.crypto?.subtle || await sha256hex(bytes) === v.file_sha;
+const findIn = (st, name) => { for (const [key, s] of Object.entries(st?.sources ?? {})) { const v = (s?.versions ?? []).find(x => x.file === name); if (v) return { key, v }; } return null; };
+// 清單（先看最新的，再看完整版）上這個檔是哪一版
+async function entryFor(cache, name) {
+  for (const url of [STATUS, COMPLETE]) {
+    const e = findIn(await cache.match(url).then(r => r?.json()).catch(() => null), name);
+    if (e) return e;
+  }
+  return null;
+}
 
 // 畫面確認新版圖資都下載完整後才清舊檔；清單上（新版、上一份完整版）用得到的都留著
 async function prune(cache, complete) {
@@ -66,7 +90,11 @@ self.addEventListener('message', e => {
   e.waitUntil(inTurn(async () => {
     const cache = await caches.open(DATA_CACHE), files = Array.isArray(e.data.files) ? e.data.files : [];
     if (!files.length) return false;
-    for (const f of files) if (!(await cache.match(fileURL(f)))) return false;
+    // 每個檔都要在、而且內容就是清單上那份（位元組摘要對得上）
+    for (const f of files) {
+      const got = await cache.match(fileURL(f));
+      if (!got || !(await digestOK(await got.arrayBuffer(), findIn(e.data.status, f)?.v))) return false;
+    }
     // 比較晚送到的舊訊息不能蓋掉比較新的完整版清單
     if (await saveNewer(cache, COMPLETE, e.data.status) !== e.data.status) return false;
     await prune(cache, e.data.status);
@@ -88,7 +116,9 @@ async function keep(cache, req, r, url, wx) {
   }
   // 圖資檔看起來壞掉（不是 JSON、沒有範圍）就不存，免得蓋掉裝置裡原本完好的那份；裝置裡有完好的就交那份
   if (url.pathname.endsWith('.geojson')) {
-    const ok = await body.text().then(t => okGeo(JSON.parse(t))).catch(() => false);
+    const name = decodeURIComponent(url.pathname.split('/').pop()), entry = await entryFor(cache, name);
+    const bytes = await body.arrayBuffer();
+    const ok = await (async () => okGeo(JSON.parse(new TextDecoder().decode(bytes)), entry) && await digestOK(bytes, entry?.v))().catch(() => false);
     if (!ok) {
       const old = await cache.match(req);
       if (!old) return r;

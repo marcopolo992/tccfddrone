@@ -133,6 +133,11 @@ export function goodFeature(f, effective) {
   return polys.length > 0 && polys.every(poly => Array.isArray(poly) && poly.length > 0 && poly.every(ringOK));
 }
 
+// 檔案位元組的 SHA-256（十六進位），跟發布時清單上寫的 file_sha 比對
+export async function sha256hex(bytes) {
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
 // 電話按鈕：「02-1234-5678 分機12」撥主號碼，等接通再自動按分機（逗號是停頓）；分機不能黏在主號碼後面
 export function telHref(text) {
   const [main, ext] = String(text).split(/\s*(?:#|＃|轉|分機|ext\.?)\s*/i);

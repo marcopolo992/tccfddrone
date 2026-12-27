@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
+import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=9';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -37,16 +37,18 @@ async function load() {
   // 這台裝置上次完整下載的那一版：新版哪一項沒下載完整，那一項就改用這份
   try { [prev] = await getJSON('data/status.json?complete=1'); } catch { /* 沒有 */ }
   if (!prev?.sources) prev = null;
+  // 一拿到比較新的清單就記住（圖資還沒下載完也算）：同時進行的另一次重讀拿到舊清單時，才蓋不掉它
+  const known = latest;
+  if (st?.sources && stamp(st) > stamp(latest)) latest = st;
   if (mine !== loadRound) return;
-  if (!st?.sources) {
-    note = latest ? '剛剛重讀圖資沒成功，先用之前讀到的版本（日期見下方）。'
-      : prev ? '讀不到最新的圖資清單，先用這台裝置上次完整下載的版本（日期見下方）。' : '讀不到圖資。第一次使用要先連上網路。';
-    st = latest ?? prev;
-  } else if (latest && stamp(st) < stamp(latest)) {
-    // 拿到的清單比之前讀過的舊（手機空間不夠、新清單沒存進離線快取，離線時就只拿得到舊的）：
-    // 不能用它蓋掉新清單，新清單已經暫停使用、撤掉的版本才不會又被拿出來用
-    st = latest; note = '拿到的圖資清單比之前讀過的舊，先用之前讀到的版本（日期見下方）。';
-  }
+  // 剛拿到的、之前讀過的、這台裝置上次完整下載的，三份裡用最新的那份決定哪些版本能用
+  // （手機空間不夠、新清單沒存進離線快取時，離線只拿得到舊清單；已經暫停使用、撤掉的版本不能又被拿出來用）
+  const newest = [st, latest, prev].filter(x => x?.sources).reduce((a, b) => (a && stamp(a) >= stamp(b) ? a : b), null);
+  if (!st?.sources) note = !newest ? '讀不到圖資。第一次使用要先連上網路。'
+    : newest === prev && !known ? '讀不到最新的圖資清單，先用這台裝置上次完整下載的版本（日期見下方）。' : '剛剛重讀圖資沒成功，先用之前讀到的版本（日期見下方）。';
+  else if (newest !== st) note = '拿到的圖資清單比之前讀過的舊，先用之前讀到的版本（日期見下方）。';
+  if (newest && stamp(newest) > stamp(latest)) latest = newest;
+  st = newest;
   try { await apply(st, offline, mine, prev, now, note); }
   catch (e) {
     // 清單格式怪到算不出來：不能留著上一次的結論，改成「圖資不能當準」
@@ -90,7 +92,13 @@ async function fetchSource(src, key, now) {
   const files = (src.versions ?? []).filter(v => !v.blocked && v.effective >= f.active.effective);
   const got = await Promise.all(files.map(async v => {
     try {
-      const [geo] = await getJSON('data/' + encodeURIComponent(v.file));
+      const r = await fetch('data/' + encodeURIComponent(v.file));
+      if (!r.ok) return null;
+      const bytes = await r.arrayBuffer();
+      // 位元組摘要要跟清單上的一樣：網址對、內容卻是別份（快取錯配）時，筆數、格式都對也看不出來
+      // （沒加密的本機區網版不能算摘要，只能跳過）
+      if (v.file_sha && globalThis.crypto?.subtle && await sha256hex(bytes) !== v.file_sha) return null;
+      const geo = JSON.parse(new TextDecoder().decode(bytes));
       // 筆數要跟清單上寫的一樣、每筆都是正常的範圍，不然就是檔案壞掉或沒下載完整
       // 限航區每筆的生效日也要跟清單上這版的一樣
       const eff = key === 'restricted' ? v.effective : undefined;
@@ -142,10 +150,13 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
   // 民航局圖台的國家公園讀不到時，改用跟程式一起放的範圍檔
   if (!features.some(f => f.properties.kind === 'park')) features.push(...parks ?? []);
   if (mine !== loadRound) return;
-  latest = st?.sources ? st : latest;
+  // 讀的時候過了午夜：昨天選的版本不能拿來下結論，先暫停判斷，load() 會用新的日期再讀一次
+  if (twDate() !== twDate(now)) { state = { ...state, ready: false }; renderVerdict(); return; }
+  if (st?.sources && stamp(st) >= stamp(latest)) latest = st;
   status = st && { ...st, sources: { ...st.sources, ...sources } };
   today = twDate(now); state = { fresh, features, ready: true, offline };
-  reloadNote = note || (fell.length ? `${fell.join('、')}的新版沒下載完整，先用這台裝置上次完整下載的版本${Object.values(fresh).some(f => f.level === 'bad') ? '，這次的結果不能當準' : ''}（原因見下方）。` : '');
+  // 清單本身的狀況和哪一項回退了，兩件事都要寫，不能只留一個
+  reloadNote = [note, fell.length ? `${fell.join('、')}的新版沒下載完整，先用這台裝置上次完整下載的版本${Object.values(fresh).some(f => f.level === 'bad') ? '，這次的結果不能當準' : ''}（原因見下方）。` : ''].filter(Boolean).join('');
   // 這一版每個要用的檔都下載完整了，才告訴離線快取「這一版可以留著當備援、更舊的可以清」
   if (complete && !fell.length) tellOffline(status, files);
   show();
@@ -413,7 +424,8 @@ function drawVerdict() {
   const { fresh, features, ready } = state;
   let v;
   try {
-    v = judge([here.lng, here.lat], features, ready ? Object.values(fresh).map(f => f.level) : [], here.accuracy ?? 0, twDate(), reach());
+    // 圖資還沒讀好（含換日後還沒選好今天的版本）：不拿手上的舊範圍下結論
+    v = judge([here.lng, here.lat], ready ? features : [], ready ? Object.values(fresh).map(f => f.level) : [], here.accuracy ?? 0, twDate(), reach());
   } catch (e) {
     // 圖資格式怪到算不出來：不要留著上一個位置的結論
     v = { light: 'yellow', hits: [], edge: [], near: [], soon: [], stale: true };

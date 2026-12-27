@@ -36,8 +36,12 @@ class DataProblem(Exception):
     """抓到的資料跟預期不同，不能採用。"""
 
 
+class Shrunk(DataProblem):
+    """比前一版少了範圍（代號不見、少了一片、數量大減）"""
+
+
 # ---------- 每筆範圍的欄位檢查（存檔前、發布前都用這一套；手機上 logic.js 的 goodFeature 是同樣的規則） ----------
-LOWER = re.compile(r"SFC|GND|FL ?\d+|\d+ ?FT(?: (?:AMSL|AGL))?")   # 高度下限的寫法；多一個空白都不行，不然紅區會被當成不是從地面起算
+LOWER = re.compile(r"SFC|GND|FL ?[0-9]+|[0-9]+ ?FT(?: (?:AMSL|AGL))?")   # 高度下限的寫法；多一個空白都不行，不然紅區會被當成不是從地面起算
 KINDS = {"prohibited", "restricted", "danger", "airport", "airport200", "heliport", "park", "county", "port"}
 
 
@@ -384,7 +388,7 @@ def guard(old, new, strict=False, effective=None):
     除非已經人工確認過、寫進 CONFIRMED_GONE（只對寫明的那個生效日有效）。"""
     n, o = len(new["features"]), len(old["features"])
     if n < o * 0.8:
-        raise DataProblem(f"區域數量從 {o} 掉到 {n}，需要人工確認")
+        raise Shrunk(f"區域數量從 {o} 掉到 {n}，需要人工確認")
     if strict:
         before, after = {}, {}
         for f in old["features"]:
@@ -393,7 +397,7 @@ def guard(old, new, strict=False, effective=None):
             after[_area(f)] = after.get(_area(f), 0) + 1
         lost = sorted(a for a, k in before.items() if after.get(a, 0) < k and CONFIRMED_GONE.get(a) != effective)
         if lost:
-            raise DataProblem(f"新版少了 {'、'.join(lost)}（整塊不見或少了其中一片），先不採用；"
+            raise Shrunk(f"新版少了 {'、'.join(lost)}（整塊不見或少了其中一片），先不採用；"
                               f"確定官方取消了，要把代號和生效日加進 CONFIRMED_GONE")
 
 
@@ -419,6 +423,10 @@ def load_status(folder=DATA):
         return _load(folder / "status.json")
     except (OSError, ValueError):
         return {"sources": {}}
+
+
+def file_sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 def _digest(obj):
@@ -448,6 +456,10 @@ def update_restricted(folder, src, today, get):
     issues = sorted(idx["current"] + idx["next"], key=lambda i: i["effective"])
     src["announced"] = [{k: i[k] for k in ("effective", "published", "amdt")} for i in issues]
     versions, problems = src.get("versions", []), []
+    # 比官方「目前有效版」還新、卻不在公告裡的（撤回、延期）先拿掉，就算日期已經到了也一樣：
+    # 不然撤回的那版會被當成後面版本的比對基準，後一版少了一塊也看不出來
+    official, listed = idx["current"][0]["effective"], {i["effective"] for i in issues}
+    versions = [v for v in versions if v["effective"] <= official or v["effective"] in listed]
     link = lambda i: EAIP + urllib.parse.quote(i["folder"]) + "/eAIP/RC-ENR%205.1-zh-TW.html"
     with ThreadPoolExecutor(2) as pool:
         pages = [pool.submit(get, link(i)) for i in issues]
@@ -466,12 +478,10 @@ def update_restricted(folder, src, today, get):
             problems.append(f"{i['amdt']}：{_why(e)}")
             # 還沒生效的下一版這次內容沒通過檢查：之前先抓好的那份標成「暫停使用」，到日子也不會自動換上
             # （畫面會寫「新版已經生效但還沒更新到」）。檔案留著當比對基準：下次官方網頁一樣少一塊，還是擋得下來
-            # 只是連不上（網路問題）就不動它。官方還列在「下一版」的，就算今天剛好是生效日也一樣
-            if (i["effective"] > today or i in idx["next"]) and not isinstance(e, OSError):
+            # 只是連不上（網路問題）就不動它。官方還列在「下一版」的，就算今天剛好是生效日也一樣。
+            # 已經是目前版的，比前一版少了範圍也一樣暫停（之前先抓好時沒發現，現在才發現少了一塊）
+            if (isinstance(e, Shrunk) or i["effective"] > today or i in idx["next"]) and not isinstance(e, OSError):
                 versions = [{**v, "blocked": _why(e)} if v["effective"] == i["effective"] else v for v in versions]
-    # 比官方「目前有效版」還新、卻不在公告裡的（撤回、延期）一律拿掉，就算日期已經到了也一樣
-    official, listed = idx["current"][0]["effective"], {i["effective"] for i in issues}
-    versions = [v for v in versions if v["effective"] <= official or v["effective"] in listed]
     # 保留：目前能用的這版加上一個舊版可回退，再加上還在公告裡的之後版本、暫停使用的版本
     ok_now = [v for v in versions if v["effective"] <= today and not v.get("blocked")][-2:]
     src["versions"] = sorted(ok_now + [v for v in versions if v not in ok_now and v["effective"] in listed
@@ -510,6 +520,8 @@ def update_zones(folder, src, today, get):
     day = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW).date().isoformat()
     if day > today:
         raise DataProblem(f"民航局圖台的更新日期 {day} 比今天還晚")
+    # 先記下官方的更新日期：後面的內容沒通過檢查時，手機才知道官方已經有新版、手上的不能當準
+    src["announced"] = [{"effective": max([day] + [v["effective"] for v in src.get("versions", [])[-1:]])}]
     # 「臨時空域」平常都已經併在紅黃區裡，沒併到的才補。名稱、範圍、紅黃、類型、有效期間全都一樣才算重複：
     # 同一場活動分好幾塊時名稱相同；臨時圖層是紅區、主圖層同名同範圍卻是黃區時，紅區也要留著
     shape = lambda f: (f["properties"]["空域名稱"].strip(), *(str(f["properties"].get(k)) for k in ("限制區", "空域類型", "有效日期起", "有效日期迄")),
@@ -524,7 +536,6 @@ def update_zones(folder, src, today, get):
 
     versions, sha = src.get("versions", []), _digest(geo)
     last = versions[-1] if versions and (folder / versions[-1]["file"]).exists() else None
-    src["announced"] = [{"effective": day}]
     if last and last["sha"] == sha:      # 內容沒變，只把官方更新日期往前推
         last["effective"] = max(day, last["effective"])
         return
@@ -582,6 +593,11 @@ def update(folder=DATA, now=None, get=fetch):
             for key in set(status["sources"]) - set(JOBS):
                 stale += [v["file"] for v in status["sources"].pop(key)["versions"]]
                 stale += [f.name for f in folder.glob("民航局_無人機禁限航圖資_*.kml")]
+        # 每個檔的位元組摘要：手機下載後對一下，網址對、內容卻是別份（快取錯配）時才擋得下來
+        for s in status["sources"].values():
+            for v in s.get("versions", []):
+                if (folder / v["file"]).exists():
+                    v["file_sha"] = file_sha((folder / v["file"]).read_bytes())
         _write(folder / "status.json", status)
         # 只刪自己產生、而且已經不在清單上的舊版
         for name in stale:
