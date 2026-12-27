@@ -1,7 +1,7 @@
 // node --test tests/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, between, blocks, daylight, freshness, headline, judge, judgeWeather, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sunTimes, tidyWeather, twDate, weatherURL } from '../web/logic.js';
+import { activeVersion, between, blocks, daylight, freshness, goodFeature, headline, judge, judgeWeather, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sunTimes, telHref, tidyWeather, twDate, weatherURL } from '../web/logic.js';
 
 const at = s => new Date(s + '+08:00');
 const src = (o = {}) => ({
@@ -230,9 +230,45 @@ test('貼座標：方位字首、度分秒、中文', () => {
   assert.equal(parseCoords('N121.276 E24.137'), null);              // 方位寫反：不自己對調
   for (const t of ['35.6, 139.7', 'N24.12345', '24.1 121.2 3']) {
     assert.equal(parseCoords(t), null, t);
-    assert.equal(looksLikeCoords(t), t !== 'N24.12345', t);
+    assert.equal(looksLikeCoords(t), true, t);                       // 看不懂也不送去外部搜尋
   }
   for (const t of ['武嶺', '信義路五段7號', '中山路 24 121 號', '7-11 新店']) assert.equal(looksLikeCoords(t), false, t);
+});
+
+test('座標：分隔符號、度數符號、方位衝突、分秒超過 60', () => {
+  for (const t of ['24.137;121.276', '+24.137, +121.276', '24.137° 121.276°', '24.137N 121.276E', '２４.１３７，１２１.２７６'])
+    assert.deepEqual(parseCoords(t), { lat: 24.137, lng: 121.276 }, t);
+  // 南緯、西經不能被吃掉變成北緯、東經
+  for (const t of ['N24.137 W121.276', 'E121.276 S24.137', `24°75'00"N 121°16'33.6"E`, `24°08'75"N 121°16'33"E`, `24.5°30'N 121°16'E`, '24.1N E121.2'])
+    assert.equal(parseCoords(t), null, t);
+  for (const t of ['24.137;121.276', '+24.137, +121.276', 'N24.137', '24.137N', '24.137']) assert.equal(looksLikeCoords(t), true, t);
+});
+
+test('圖資檢查：範圍要像樣、欄位要在', () => {
+  const ring = [[121, 24], [121.1, 24], [121.1, 24.1], [121, 24]];
+  const f = (geometry, props = { kind: 'county', lower: 'SFC' }) => ({ type: 'Feature', properties: props, geometry });
+  assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] })), true);
+  assert.equal(goodFeature(f({ type: 'MultiPolygon', coordinates: [[ring]] })), true);
+  for (const g of [{ type: 'Polygon', coordinates: [[]] }, { type: 'Polygon', coordinates: [] }, { type: 'MultiPolygon', coordinates: [[]] },
+    { type: 'Polygon', coordinates: [[[121, 24], [121, 'x'], [121.1, 24], [121, 24]]] }, { type: 'Point', coordinates: [121, 24] }, null])
+    assert.equal(goodFeature(f(g)), false, JSON.stringify(g));
+  assert.equal(goodFeature(f({ type: 'Polygon', coordinates: [ring] }, { lower: 'SFC', remarks: 'x' })), false);   // 缺種類
+});
+
+test('電話：分機不能黏在主號碼後面', () => {
+  assert.equal(telHref('02-1234-5678 分機12'), 'tel:0212345678,12');
+  assert.equal(telHref('(07)561-2311#123'), 'tel:075612311,123');
+  assert.equal(telHref('04 2222 3333 轉 5'), 'tel:0422223333,5');
+  assert.equal(telHref('07-5612311'), 'tel:075612311');
+});
+
+test('暫停使用的版本到了日子也不換上，畫面說不能當準', () => {
+  const src = { last_ok: '2027-01-21T04:00:00+08:00', announced: [{ effective: '2026-12-24' }, { effective: '2027-01-21' }],
+    versions: [{ effective: '2026-12-24', file: 'a' }, { effective: '2027-01-21', file: 'b', blocked: '少了 RCR9' }] };
+  assert.equal(activeVersion(src, '2027-01-21').file, 'a');
+  const f = freshness(src, new Date('2027-01-21T09:00:00+08:00'));
+  assert.equal(f.level, 'bad');
+  assert.match(f.text, /2027-01-21 的新版已經生效/);
 });
 
 test('氣象：缺一小時、重複、正在打雷、沒有降雨機率', () => {

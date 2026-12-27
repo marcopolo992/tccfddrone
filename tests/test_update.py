@@ -154,8 +154,9 @@ class UpdateTest(unittest.TestCase):
         self.site.enr = {"2027_01_21": enr([AREAS[0], AREAS[1], AREAS[3], area("RCR9", CIRCLE)])}
         s = self.run_update("2026-12-26")["restricted"]
         self.assertIn("少了 RCR3", s["error"])
-        # 先前抓好的 1/21 版也一起拿掉：到日子畫面會說「新版已生效但還沒更新到」，不會默默換上
-        self.assertEqual(self.days(s), ["2026-12-24"])
+        # 先前抓好的 1/21 版標成暫停使用：到日子畫面會說「新版已生效但還沒更新到」，不會默默換上
+        self.assertEqual(self.days(s), ["2026-12-24", "2027-01-21"])
+        self.assertIn("少了 RCR3", s["versions"][1]["blocked"])
         old = air.CONFIRMED_GONE
         self.addCleanup(setattr, air, "CONFIRMED_GONE", old)
         air.CONFIRMED_GONE = {"RCR3": "2027-03-18"}                         # 確認的是別的生效日：不算數
@@ -181,6 +182,36 @@ class UpdateTest(unittest.TestCase):
         self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
         s = self.run_update("2026-12-26")["restricted"]
         self.assertIn("少了 RCR9", s["error"])
+        self.assertTrue(s["versions"][1]["blocked"])
+
+    def test_rejected_next_issue_stays_rejected(self):
+        # 12/25 下一版有 RCR9；12/26、12/27 官方網頁同樣少了 RCR9：第二次也要擋下來，不能因為比對基準不見就通過
+        self.site.enr = {"2027_01_21": enr([*AREAS, area("RCR9", CIRCLE)])}
+        self.assertEqual(self.run_update()["restricted"]["versions"][1]["count"], 5)
+        self.site.enr = {}
+        for day in ("2026-12-26", "2026-12-27", "2027-01-21"):
+            s = self.run_update(day)["restricted"]
+            self.assertIn("少了 RCR9", s["error"], day)
+            self.assertTrue(s["versions"][-1]["blocked"], day)
+            self.assertEqual(s["versions"][-1]["count"], 5, day)                     # 留著的還是有 RCR9 的那份
+        # 官方補回 RCR9：恢復正常
+        self.site.enr = {"2027_01_21": enr([*AREAS, area("RCR9", CIRCLE)])}
+        s = self.run_update("2027-01-22")["restricted"]
+        self.assertIsNone(s["error"])
+        self.assertFalse(any(v.get("blocked") for v in s["versions"]))
+
+    def test_network_error_does_not_block_next_issue(self):
+        self.run_update()
+        self.site.down = True
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertFalse(any(v.get("blocked") for v in s["versions"]))
+        self.assertEqual(self.days(s), ["2026-12-24", "2027-01-21"])
+
+    def test_withdrawn_on_its_effective_day(self):
+        # 1/20 先抓好 1/21 版；官方撤回，1/21 當天才看到撤回後的首頁（目前版還是 12/24）：1/21 版不能用
+        self.run_update("2027-01-20")
+        self.site.index = index("2026-12-24")
+        s = self.run_update("2027-01-21")["restricted"]
         self.assertEqual(self.days(s), ["2026-12-24"])
 
     def test_too_few_restricted_areas_on_first_run(self):
@@ -276,6 +307,15 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("縣5（2）", z)
         self.assertNotIn("縣0（2）", z)                  # 名稱和範圍都一樣的才算重複
 
+    def test_temporary_red_zone_is_not_eaten_by_same_shape_yellow(self):
+        # 主圖層是黃區、臨時圖層同名同範圍卻是紅區：紅區要留著
+        layers = self.site.gis.layers
+        layers["UAV_fs/FeatureServer/3"].append((row("演習區", color="黃區"), square(121.8, 23.8)))
+        layers["Temporary_Area/FeatureServer/19"].append((row("演習區"), square(121.8, 23.8)))
+        s, z = self.zones()
+        self.assertIsNone(s["error"])
+        self.assertEqual(sorted(p["color"] for i, p in z.items() if i.startswith("演習區")), ["red", "yellow"])
+
     def test_empty_temporary_layer_is_fine(self):
         self.site.gis.layers["Temporary_Area/FeatureServer/19"] = []
         s, z = self.zones()
@@ -290,6 +330,12 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(len({tuple(c) for c in g[1][0]}), 4)          # 縮成一點的範圍變成小方塊
         xs = [c[0] for c in g[1][0]]
         self.assertAlmostEqual(max(xs) - min(xs), 0.0002, places=6)
+        # 縮成一條長線（兩端相距約 400 公尺）：要包住整條線，不能只剩中間一小塊
+        line = [[121.1, 24.1], [121.104, 24.1], [121.1, 24.1], [121.1, 24.1]]
+        box = air._outline({"type": "Polygon", "coordinates": [line]}, "測試")["coordinates"][0][0]
+        xs = [c[0] for c in box]
+        self.assertLessEqual(min(xs), 121.1)
+        self.assertGreaterEqual(max(xs), 121.104)
 
     def test_dates(self):
         for raw, want in (("115/12/31", "2026-12-31"), ("2027/1/1", "2027-01-01"), ("999/12/31", None),

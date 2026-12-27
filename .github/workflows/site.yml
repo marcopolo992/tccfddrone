@@ -7,6 +7,11 @@ on:
     - cron: "17 20 * * *"   # 臺灣時間 04:17（GitHub 忙的時候會晚一點）
     - cron: "17 4 * * *"    # 臺灣時間 12:17
   workflow_dispatch:
+    inputs:
+      from_scratch:
+        description: "從頭重建（網站上的圖資壞掉、接不回來時才用；不跟上一版比對）"
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -39,13 +44,22 @@ jobs:
           python -m unittest discover tests
           node --test tests/logic.test.mjs
       - name: 接回網站上現有的圖資
-        # 從來沒發布過才准從頭抓；發布過卻接不回來（網站暫時壞掉），就停下來，網站維持原樣
+        # 從來沒「成功」發布過才准從頭抓（第一次發布失敗也算沒發布過）；
+        # 成功發布過卻接不回來（網站暫時壞掉），就停下來，網站維持原樣。真的壞掉要修，手動執行時勾「從頭重建」
+        if: ${{ !inputs.from_scratch }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          n=$(gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=github-pages&per_page=1" --jq 'length')
-          first=""; if [ "$n" = "0" ]; then first="--first"; fi
+          ok=""
+          for id in $(gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=github-pages&per_page=30" --jq '.[].id'); do
+            n=$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${id}/statuses" --jq '[.[] | select(.state == "success")] | length')
+            if [ "$n" != "0" ]; then ok=1; break; fi
+          done
+          first=""; if [ -z "$ok" ]; then first="--first"; fi
           python tools/build_site.py restore "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/" $first
+      - name: 記下開始更新的時間
+        # 組網站時用來確認：圖資清單是這次更新寫的，不是接回來的舊狀態
+        run: echo "UPDATE_STARTED=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" >> "$GITHUB_ENV"
       - name: 更新圖資
         # 抓不到也照樣發布：status.json 會記下原因，畫面上看得到哪一項沒更新
         continue-on-error: true

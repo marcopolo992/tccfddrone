@@ -247,7 +247,7 @@ def _outline(geom, name):
                 raise DataProblem(f"{name} 的座標跑到臺灣附近以外")
         outer, holes = rings[0], [r for r in rings[1:] if not _flat(r)]   # 縮成線或點的洞直接拿掉（範圍只會變大）
         if _flat(outer):
-            outer = _dot(outer)   # 很小的範圍取整數後縮成一點：改成約 20 公尺見方的小方塊，不要整塊消失
+            outer = _box(outer)   # 範圍取整數後縮成一點或一條線：改用外框再往外加約 10 公尺，不要整塊消失
         out.append([outer, *holes])
     if not out:
         raise DataProblem(f"{name} 沒有範圍")
@@ -262,11 +262,11 @@ def _flat(ring):
     return abs(area) < 1e-10
 
 
-def _dot(ring, d=0.0001):
-    xs, ys = [c[0] for c in ring], [c[1] for c in ring]
-    x, y = round((min(xs) + max(xs)) / 2, 5), round((min(ys) + max(ys)) / 2, 5)
-    return [[round(x - d, 5), round(y - d, 5)], [round(x + d, 5), round(y - d, 5)], [round(x + d, 5), round(y + d, 5)],
-            [round(x - d, 5), round(y + d, 5)], [round(x - d, 5), round(y - d, 5)]]
+def _box(ring, d=0.0001):
+    """整個外框（點就是小方塊、線就是包住整條線的長方形），範圍只會變大，原本的邊界都還在裡面"""
+    x0, x1 = round(min(c[0] for c in ring) - d, 5), round(max(c[0] for c in ring) + d, 5)
+    y0, y1 = round(min(c[1] for c in ring) - d, 5), round(max(c[1] for c in ring) + d, 5)
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
 
 
 def zone(f):
@@ -423,15 +423,18 @@ def update_restricted(folder, src, today, get):
                 "effective": i["effective"], "published": i["published"], "amdt": i["amdt"], "url": url}, strict=True)
         except Exception as e:
             problems.append(f"{i['amdt']}：{_why(e)}")
-            # 還沒生效的下一版這次沒通過檢查：之前先抓好的那份也不能用了（可能少了目前版才加的範圍）
-            # 拿掉之後，到生效日畫面會寫「新版已經生效但還沒更新到」，不會默默換上有問題的版本
-            if i["effective"] > today:
-                versions = [v for v in versions if v["effective"] != i["effective"]]
-    # 保留：目前這版、之後的版本，加上一個舊版可回退
-    # 之後的版本要還在官方公告裡；被撤回或延期的不能到日子就自動換上
-    listed = {i["effective"] for i in issues}
-    now = [v for v in versions if v["effective"] <= today]
-    src["versions"] = now[-2:] + [v for v in versions if v["effective"] > today and v["effective"] in listed]
+            # 還沒生效的下一版這次內容沒通過檢查：之前先抓好的那份標成「暫停使用」，到日子也不會自動換上
+            # （畫面會寫「新版已經生效但還沒更新到」）。檔案留著當比對基準：下次官方網頁一樣少一塊，還是擋得下來
+            # 只是連不上（網路問題）就不動它
+            if i["effective"] > today and not isinstance(e, OSError):
+                versions = [{**v, "blocked": _why(e)} if v["effective"] == i["effective"] else v for v in versions]
+    # 比官方「目前有效版」還新、卻不在公告裡的（撤回、延期）一律拿掉，就算日期已經到了也一樣
+    official, listed = idx["current"][0]["effective"], {i["effective"] for i in issues}
+    versions = [v for v in versions if v["effective"] <= official or v["effective"] in listed]
+    # 保留：目前能用的這版加上一個舊版可回退，再加上還在公告裡的之後版本、暫停使用的版本
+    ok_now = [v for v in versions if v["effective"] <= today and not v.get("blocked")][-2:]
+    src["versions"] = sorted(ok_now + [v for v in versions if v not in ok_now and v["effective"] in listed
+                                       and (v["effective"] > today or v.get("blocked"))], key=lambda v: v["effective"])
     if problems:
         raise DataProblem("；".join(problems))
 
@@ -466,9 +469,9 @@ def update_zones(folder, src, today, get):
     day = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW).date().isoformat()
     if day > today:
         raise DataProblem(f"民航局圖台的更新日期 {day} 比今天還晚")
-    # 「臨時空域」平常都已經併在紅黃區裡，沒併到的才補。名稱和範圍都一樣才算重複：
-    # 同一場活動分好幾塊時名稱相同，只比名稱會把第二塊丟掉
-    shape = lambda f: (f["properties"]["空域名稱"].strip(),
+    # 「臨時空域」平常都已經併在紅黃區裡，沒併到的才補。名稱、範圍、紅黃、類型、有效期間全都一樣才算重複：
+    # 同一場活動分好幾塊時名稱相同；臨時圖層是紅區、主圖層同名同範圍卻是黃區時，紅區也要留著
+    shape = lambda f: (f["properties"]["空域名稱"].strip(), *(str(f["properties"].get(k)) for k in ("限制區", "空域類型", "有效日期起", "有效日期迄")),
                        tuple(float(v) for poly in _outline(f["geometry"], "")["coordinates"] for r in poly for c in r for v in c))
     known = {shape(f) for f in main}
     main += [f for f in extra if shape(f) not in known]

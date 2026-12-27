@@ -14,7 +14,7 @@ import build_site as b
 
 def geo(n):
     return {"type": "FeatureCollection", "features": [
-        {"type": "Feature", "properties": {"id": f"A{i}"},
+        {"type": "Feature", "properties": {"id": f"A{i}", "kind": "county", "lower": "SFC"},
          "geometry": {"type": "Polygon", "coordinates": [[[121, 24], [121.1, 24], [121.1, 24.1], [121, 24]]]}} for i in range(n)]}
 
 
@@ -121,6 +121,35 @@ class Site(unittest.TestCase):
         with self.assertRaises(SystemExit):
             b.build("2026-06-01")
 
+    def test_bad_shapes_and_missing_fields_are_refused(self):
+        # 範圍是空的、沒閉合、座標不是數字、缺種類、限航區生效日跟清單不一樣：都不能發布
+        def broken(change):
+            g = geo(3); change(g["features"][1]); return g
+        cases = {
+            "空範圍": lambda f: f["geometry"].update(coordinates=[[]]),
+            "沒閉合": lambda f: f["geometry"].update(coordinates=[[[121, 24], [121.1, 24], [121.1, 24.1], [121, 24.2]]]),
+            "不是數字": lambda f: f["geometry"].update(coordinates=[[[121, 24], [121.1, "24"], [121.1, 24.1], [121, 24]]]),
+            "缺種類": lambda f: f["properties"].pop("kind"),
+            "生效日不同": lambda f: f["properties"].update(effective="2025-01-01"),
+        }
+        for why, change in cases.items():
+            with self.subTest(why):
+                g = broken(change)
+                with self.assertRaises(ValueError):
+                    b.check("x.geojson", json.dumps(g).encode(), ver("x.geojson", g))
+
+    def test_blocked_version_is_never_today_version(self):
+        # 3/1 那版沒通過檢查、暫停使用：到了 3/1 手上只有 1 月那版，不發布（網站維持上一版）
+        self.status["sources"]["restricted"]["versions"][1].update(effective="2026-03-01", blocked="少了 RCR9")
+        self.status["sources"]["restricted"]["announced"] = [{"effective": "2026-01-01"}, {"effective": "2026-03-01"}]
+        self.save()
+        b.build("2026-02-01")                                  # 還沒到日子：照常發布，暫停的檔也帶著（下次比對要用）
+        out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
+        self.assertTrue(out["sources"]["restricted"]["versions"][1]["blocked"])
+        with self.assertRaises(SystemExit) as e:
+            b.build("2026-06-01")
+        self.assertIn("2026-03-01", str(e.exception))
+
     def test_points_are_not_airspace(self):
         g = geo(3); g["features"][1]["geometry"] = {"type": "Point", "coordinates": [121, 24]}
         self.geo["空拍機紅黃區_ab.geojson"] = g
@@ -155,6 +184,16 @@ class Site(unittest.TestCase):
         self.save()
         with self.assertRaises(SystemExit):
             b.build("2026-06-01", ci=True, now=now)
+        self.status["sources"]["zones"]["last_try"] = "2099-01-01T00:00:00+08:00"   # 比現在還晚：不算
+        self.save()
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01", ci=True, now=now)
+        # 有給這次開始更新的時間：半小時前上一次發布寫的也不算
+        self.status["sources"]["zones"]["last_try"] = "2026-06-01T11:30:00+08:00"
+        self.save()
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01", ci=True, now=now, since=b.dt.datetime(2026, 6, 1, 11, 55, tzinfo=b.TW))
+        b.build("2026-06-01", ci=True, now=now, since=b.dt.datetime(2026, 6, 1, 3, 25, tzinfo=b.dt.timezone.utc))
 
     def test_broken_future_version_is_dropped(self):
         self.save()

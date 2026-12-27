@@ -6,9 +6,9 @@ export const NEAR_M = 500;          // 離禁區多近要提醒
 
 export const twDate = (now = new Date()) => new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
 
-// 今天該用哪一版：已生效的裡面最新的
+// 今天該用哪一版：已生效的裡面最新的（沒通過檢查、暫停使用的不算）
 export function activeVersion(src, today) {
-  return (src?.versions ?? []).filter(v => v.effective <= today).at(-1) ?? null;
+  return (src?.versions ?? []).filter(v => v.effective <= today && !v.blocked).at(-1) ?? null;
 }
 
 // 圖資還能不能信：level = ok / warn / bad
@@ -74,20 +74,30 @@ const farFrom = ([x, y], g, m) => {
 // 兩點距離（公尺）
 export const between = (a, b) => Math.hypot((a.lng - b.lng) * 111320 * Math.cos(rad(a.lat)), (a.lat - b.lat) * 110574);
 
-// 使用者貼上的座標：24.13, 121.27、121.27 24.13、N24.13 E121.27、24°07'48"N 121°16'12"E、北緯24.13 東經121.27 都認得
-// 不是座標、或不在臺灣附近就回傳 null
-const COORD = /([NSEW])?\s*(\d{1,3}(?:\.\d+)?)(?:\s*°\s*(\d{1,2}(?:\.\d+)?)(?:\s*'\s*(\d{1,2}(?:\.\d+)?)\s*"?)?)?\s*°?\s*([NSEW])?/gi;
+// 使用者貼上的座標：24.13, 121.27、121.27 24.13、N24.13 E121.27、24.13N 121.27E、24°07'48"N 121°16'12"E、
+// 北緯24.13 東經121.27、24.13° 121.27° 都認得。方位字母要嘛都寫在數字前面、要嘛都寫在後面
+// 不是座標、方位寫錯（南緯、西經）、分秒超過 60、或不在臺灣附近就回傳 null
+const NUM = String.raw`(\d{1,3}(?:\.\d+)?)(?:\s*°\s*(\d{1,2}(?:\.\d+)?)\s*'(?:\s*(\d{1,2}(?:\.\d+)?)\s*"?)?)?\s*°?`;
+const STYLE = { pre: new RegExp(String.raw`([NSEW])\s*` + NUM, 'gi'), post: new RegExp(NUM + String.raw`\s*([NSEW])`, 'gi'), bare: new RegExp(NUM, 'g') };
 const tidyCoords = text => text.normalize('NFKC').trim()
   .replace(/北緯/g, 'N').replace(/南緯/g, 'S').replace(/東經/g, 'E').replace(/西經/g, 'W')
   .replace(/[度]/g, '°').replace(/[′’分]/g, "'").replace(/[″”秒]|''/g, '"');
 export function parseCoords(text) {
-  const t = tidyCoords(text), parts = [...t.matchAll(COORD)];
-  if (parts.length !== 2 || t.replace(COORD, '').replace(/[\s,、()]/g, '')) return null;
-  const val = ([, pre, d, m, sec, post]) => {
-    const h = (pre || post || '').toUpperCase(), v = +d + (+m || 0) / 60 + (+sec || 0) / 3600;
-    return { v: h === 'S' || h === 'W' ? -v : v, h: h === 'N' || h === 'S' ? 'lat' : h ? 'lng' : null };
+  const t = tidyCoords(text);
+  const style = /^[NSEW]/i.test(t) ? 'pre' : /[NSEW]$/i.test(t) ? 'post' : /[NSEW]/i.test(t) ? null : 'bare';
+  if (!style) return null;
+  const re = STYLE[style], parts = [...t.matchAll(re)];
+  if (parts.length !== 2 || t.replace(re, '').replace(/[\s,;、()+]/g, '')) return null;
+  const val = m => {
+    const [h = '', d, mi, sec] = style === 'pre' ? [m[1], m[2], m[3], m[4]] : style === 'post' ? [m[4], m[1], m[2], m[3]] : ['', m[1], m[2], m[3]];
+    // 度分秒：分、秒要小於 60，前一格有小數就不能再接下一格
+    if (mi != null && (+mi >= 60 || d.includes('.'))) return null;
+    if (sec != null && (+sec >= 60 || mi.includes('.'))) return null;
+    const H = h.toUpperCase(), v = +d + (+mi || 0) / 60 + (+sec || 0) / 3600;
+    return { v: H === 'S' || H === 'W' ? -v : v, h: H === 'N' || H === 'S' ? 'lat' : H ? 'lng' : null };
   };
   let [a, b] = parts.map(val);
+  if (!a || !b) return null;
   if (a.h === 'lng' || b.h === 'lat') [a, b] = [b, a];
   if ((a.h && a.h !== 'lat') || (b.h && b.h !== 'lng')) return null;
   const ok = (lat, lng) => lat >= 10 && lat <= 27 && lng >= 114 && lng <= 123;
@@ -96,10 +106,28 @@ export function parseCoords(text) {
   return !a.h && !b.h && ok(b.v, a.v) ? { lat: r(b.v), lng: r(a.v) } : null;
 }
 
-// 看起來像座標（只有數字、方位、度分秒符號），就算看不懂也不要拿去外部地名搜尋
+// 看起來像座標（只有數字、方位、度分秒符號和分隔符號），就算看不懂也不要拿去外部地名搜尋
+// 兩組以上的數字、帶小數點的數字、或方位字母緊貼著數字（N24.1、24.1N）都算
 export function looksLikeCoords(text) {
   const t = tidyCoords(text);
-  return /^[\s\d.,、()°'"NSEW-]+$/i.test(t) && (t.match(/\d+(?:\.\d+)?/g) ?? []).length >= 2;
+  return /^[\s\d.,;:、()°'"NSEW+\-/]+$/i.test(t) && /\d/.test(t)
+    && ((t.match(/\d+(?:\.\d+)?/g) ?? []).length >= 2 || /\d\.\d/.test(t) || /[NSEW]\s*\d|\d\s*°?\s*[NSEW]/i.test(t));
+}
+
+// 圖資裡的一筆是不是正常的範圍：Polygon／MultiPolygon、每一圈至少四個點而且都是數字、有種類
+const ringOK = r => Array.isArray(r) && r.length >= 4 && r.every(c => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]));
+export function goodFeature(f) {
+  const g = f?.geometry, p = f?.properties;
+  if (!p || typeof p.kind !== 'string' || typeof p.lower !== 'string' || !/^(Multi)?Polygon$/.test(g?.type) || !Array.isArray(g.coordinates)) return false;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  return polys.length > 0 && polys.every(poly => Array.isArray(poly) && poly.length > 0 && poly.every(ringOK));
+}
+
+// 電話按鈕：「02-1234-5678 分機12」撥主號碼，等接通再自動按分機（逗號是停頓）；分機不能黏在主號碼後面
+export function telHref(text) {
+  const [main, ext] = String(text).split(/\s*(?:#|＃|轉|分機|ext\.?)\s*/i);
+  const digits = s => (s ?? '').normalize('NFKC').replace(/\D/g, '');
+  return digits(main) ? 'tel:' + digits(main) + (digits(ext) ? ',' + digits(ext) : '') : null;
 }
 
 // 要塞堡壘：第二區外緣最遠是 600 + 4000 公尺（要塞堡壘地帶法第 3 條）
