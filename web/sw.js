@@ -10,29 +10,83 @@ const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=11', 'logic.js?v=11', 
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));
 
-// 網頁真的載入這一版程式：註解拿掉後，每個載入 app.js 的 <script src> 都要剛好是 app.js?v=這版
+// 網頁真的載入這一版程式：每個載入 app.js 的 <script src> 都要剛好是 app.js?v=這版
+// 照瀏覽器讀網頁的方式從頭一個字一個字讀（註解、<script>／<style>／<title> 這類元素裡的文字、屬性值都照瀏覽器的規則跳過），
+// 讀不準的少見寫法（<svg>、<math>、<base>、網址裡有 & % \）一律當成「不是這一版」：寧可不存，也不要存錯
 const pageIsThisVersion = html => {
-  // 逐個屬性讀（引號裡的字不會被當成另一個屬性；沒加引號的值也認得）
-  const srcOf = attrs => {
-    for (const m of attrs.matchAll(/([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g))
-      if (m[1].toLowerCase() === 'src') return m[2] ?? m[3] ?? m[4] ?? '';
-    return null;
+  const s = String(html), low = s.toLowerCase(), n = s.length, srcs = [];
+  const ws = c => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r';
+  const stop = c => c === undefined || ws(c) || c === '/' || c === '>';
+  // 純文字元素的結尾：</名稱 後面要接空白、/ 或 >（</style-x> 不算結尾）
+  const closeAt = (name, i) => {
+    for (let j = low.indexOf('</' + name, i); j >= 0; j = low.indexOf('</' + name, j + 1)) if (stop(s[j + 2 + name.length])) return j;
+    return n;
   };
-  // 從頭一個個標籤讀：別的標籤屬性值裡寫的「<script」不算（整個標籤連引號一起吃掉），
-  // 標籤名稱要剛好是 script（<script-example> 不算），<script>、<style> 裡面的文字是程式碼不是標籤，直接跳到結尾
-  const text = String(html).replace(/<!--[\s\S]*?-->/g, ''), lower = text.toLowerCase(), srcs = [];
-  const tag = /<([a-zA-Z][^\s\/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
-  for (let m; (m = tag.exec(text));) {
-    const name = m[1].toLowerCase();
-    if (name === 'script') { const s = srcOf(m[2]); if (s != null) srcs.push(s.trim()); }   // 瀏覽器會去掉網址前後的空白
-    if (name === 'script' || name === 'style') {
-      const end = lower.indexOf(`</${name}`, tag.lastIndex);
-      tag.lastIndex = end < 0 ? text.length : end;
+  // <script> 裡的文字：瀏覽器另有規則（<!-- 之後再出現 <script，下一個 </script> 就不算結尾），照著走
+  const scriptEnd = i => {
+    const tok = /<!--|-->|<\/script(?=[\t\n\f\r \/>]|$)|<script(?=[\t\n\f\r \/>]|$)/g;
+    let mode = 0;   // 0 一般、1 在 <!-- 裡、2 在 <!-- 裡又遇到 <script
+    tok.lastIndex = i;
+    for (let m; (m = tok.exec(low));) {
+      if (m[0] === '<!--') { if (mode === 0) mode = 1; tok.lastIndex = m.index + 2; }   // <!--> 的 --> 也要看得到
+      else if (m[0] === '-->') mode = 0;
+      else if (m[0] === '</script') { if (mode === 2) mode = 1; else return m.index; }
+      else if (mode === 1) mode = 2;
     }
+    return n;
+  };
+  // 讀一個標籤（開頭或結尾標籤都一樣讀）：回傳名稱、屬性（同名的只算第一個，跟瀏覽器一樣）、標籤結束的位置；沒讀到 > 檔案就完了回傳 null
+  const readTag = (i, from) => {
+    let j = from;
+    while (j < n && !stop(s[j])) j++;
+    const name = low.slice(i, j), attrs = new Map();
+    for (;;) {
+      while (j < n && (ws(s[j]) || s[j] === '/')) j++;
+      if (j >= n) return null;
+      if (s[j] === '>') return { name, attrs, end: j + 1 };
+      let k = j + 1;
+      while (k < n && !stop(s[k]) && s[k] !== '=') k++;
+      const key = low.slice(j, k);
+      let val = '';
+      for (j = k; j < n && ws(s[j]); j++);
+      if (s[j] === '=') {
+        for (j++; j < n && ws(s[j]); j++);
+        const q = s[j];
+        if (q === '"' || q === "'") { const e = s.indexOf(q, j + 1); if (e < 0) return null; val = s.slice(j + 1, e); j = e + 1; }
+        else { for (k = j; k < n && !ws(s[k]) && s[k] !== '>'; k++); val = s.slice(j, k); j = k; }
+      }
+      if (!attrs.has(key)) attrs.set(key, val);
+    }
+  };
+  const alpha = c => c !== undefined && /[a-zA-Z]/.test(c);
+  for (let i = 0; i < n;) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) break;
+    const c = s[lt + 1];
+    if (s.startsWith('<!--', lt)) {   // 註解：到 --> 或 --!> 為止；<!--> 和 <!---> 本身就是一個空註解
+      const m = /^-?>|--!?>/.exec(s.slice(lt + 4));
+      i = m ? lt + 4 + m.index + m[0].length : n;
+    } else if (c === '!' || c === '?' || (c === '/' && !alpha(s[lt + 2]))) {   // <!DOCTYPE>、<?...>、</ 後面不是字母：到下一個 > 為止
+      const e = s.indexOf('>', lt + 2);
+      i = e < 0 ? n : e + 1;
+    } else if (c === '/') {   // 結尾標籤：屬性一樣要照規則讀過去（引號裡的 > 不算結束）
+      const t = readTag(lt + 2, lt + 2);
+      if (!t) break;
+      i = t.end;
+    } else if (alpha(c)) {
+      const t = readTag(lt + 1, lt + 1);
+      if (!t) break;
+      if (t.name === 'svg' || t.name === 'math' || t.name === 'base') return false;
+      if (t.name === 'script') { if (t.attrs.has('src')) srcs.push(t.attrs.get('src').replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')); i = scriptEnd(t.end); }
+      else if (['style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript'].includes(t.name)) i = closeAt(t.name, t.end);
+      else if (t.name === 'plaintext') break;
+      else i = t.end;
+    } else i = lt + 1;
   }
-  const apps = srcs.filter(s => /(^|\/)app\.js(\?|#|$)/.test(s));
+  if (srcs.some(u => /[&%\\]/.test(u))) return false;
+  const apps = srcs.filter(u => /(^|\/)app\.js(\?|#|$)/i.test(u));
   // 只認這兩種寫法（相對於網站所在的資料夾）；「/app.js」會跑到網域根目錄，不算
-  return apps.length > 0 && apps.every(s => s === `app.js?v=${V}` || s === `./app.js?v=${V}`);
+  return apps.length > 0 && apps.every(u => u === `app.js?v=${V}` || u === `./app.js?v=${V}`);
 };
 // 安裝時抓到的網頁要是這一版；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
 // 先裝進暫存的快取，確認無誤才搬進這一版的快取；這一版的快取已經在了就不動它（平常上網時會一份份更新）：
@@ -46,10 +100,14 @@ self.addEventListener('install', e => e.waitUntil((async () => {
       const page = await (await c.match(new URL(u, self.registration.scope).href))?.text();
       if (!page || !pageIsThisVersion(page)) throw new Error('網頁跟程式版本對不起來');
     }
-    // 這一版的快取已經在：只補缺的（之前裝到一半留下的），已經有的不覆寫
-    const shell = await caches.open(SHELL_CACHE);
+    // 這一版的快取已經在：只補缺的（之前裝到一半留下的），已經有的不覆寫；
+    // 但存著的網頁用現在的規則看不是這一版（以前的檢查比較鬆時存進去的），就換成剛確認過的這份
+    const shell = await caches.open(SHELL_CACHE), pages = ['./', 'index.html'].map(u => new URL(u, self.registration.scope).href);
     try {
-      for (const req of await c.keys()) if (!had || !(await shell.match(req))) await shell.put(req, await c.match(req));
+      for (const req of await c.keys()) {
+        const cur = had ? await shell.match(req) : undefined;
+        if (!cur || (pages.includes(req.url) && !pageIsThisVersion(await cur.text()))) await shell.put(req, await c.match(req));
+      }
     } catch (err) { if (!had) await caches.delete(SHELL_CACHE); throw err; }
   } finally { await caches.delete(tmp); }
   await self.skipWaiting();

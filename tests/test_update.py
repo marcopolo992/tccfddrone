@@ -310,7 +310,11 @@ class UpdateTest(unittest.TestCase):
 
     def test_fetch_short_body_is_a_network_problem(self):
         class Resp:
-            def __init__(self, body, size): self.body, self.headers = body, {"Content-Length": size}
+            def __init__(self, body, size):
+                # 跟真的回應一樣的標頭物件；size 是 list 就當成好幾行
+                self.body, self.headers = body, air.http.client.HTTPMessage()
+                for x in ([] if size is None else size if isinstance(size, list) else [size]):
+                    self.headers["Content-Length"] = x
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def read(self, n): return self.body
@@ -323,10 +327,12 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(len(air.fetch("https://example.invalid/")), 100)
             air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 100, "100, 100")
             self.assertEqual(len(air.fetch("https://example.invalid/")), 100)
-            for size in ("100, 100", "100, 80", "abc"):
+            for size in ("100, 100", "100, 80", "abc", "", " ", "\u00b2, \u00b2", "1" * 4301, ["100", "80"], ["15", ""]):
                 air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 15, size)
                 with self.assertRaises(OSError, msg=size):
                     air.fetch("https://example.invalid/")
+            air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 15, ["15", "015"])
+            self.assertEqual(len(air.fetch("https://example.invalid/")), 15)
             air.urllib.request.urlopen = lambda *a, **k: Resp(b"x" * 15, None)
             self.assertEqual(len(air.fetch("https://example.invalid/")), 15)
             def broken(*a, **k): raise air.http.client.IncompleteRead(b"x")

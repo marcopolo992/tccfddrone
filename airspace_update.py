@@ -87,20 +87,23 @@ def fetch(url, limit=40_000_000):
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
             body = r.read(limit + 1)
-            size = (r.headers.get("Content-Length") or "").strip()
+            sizes = r.headers.get_all("Content-Length")   # 沒有這個標頭是 None；有好幾行就全拿
     except http.client.HTTPException as e:
         # 傳到一半斷掉（IncompleteRead 之類）：算連線問題，不是內容有問題
         raise ConnectionError(f"連線中斷（{type(e).__name__}）") from e
     if len(body) > limit:
         raise DataProblem("檔案大得不正常")
     # 指定讀取長度時，傳到一半斷掉不一定會報錯：跟伺服器說的大小對一下，少了就當這次沒下載成功
-    # （少見的寫法「100, 100」也拆開來看；數字對不起來或看不懂，一樣當這次沒下載成功）
-    if size:
-        sizes = {x.strip() for x in size.split(",")}
-        if len(sizes) != 1 or not next(iter(sizes)).isdigit():
-            raise ConnectionError(f"伺服器說的檔案大小看不懂（{size[:40]}）")
-        if len(body) != int(next(iter(sizes))):
-            raise ConnectionError(f"下載不完整（應有 {next(iter(sizes))} 位元組，只收到 {len(body)}）")
+    # （少見的寫法「100, 100」、好幾行都拆開來看；有寫卻是空的、不是 0-9 的數字、彼此對不起來，一樣當這次沒下載成功）
+    if sizes is not None:
+        parts = [x.strip(" \t") for line in sizes for x in str(line).split(",")]
+        # 用字串比（前面的 0 拿掉），再長的數字也不會出錯
+        nums = {x.lstrip("0") or "0" for x in parts if re.fullmatch(r"[0-9]+", x)}
+        if len(nums) != 1 or len(parts) != sum(1 for x in parts if re.fullmatch(r"[0-9]+", x)):
+            raise ConnectionError(f"伺服器說的檔案大小看不懂（{', '.join(map(str, sizes))[:40]}）")
+        want = next(iter(nums))
+        if want != str(len(body)):
+            raise ConnectionError(f"下載不完整（應有 {want[:20]} 位元組，只收到 {len(body)}）")
     return body
 
 

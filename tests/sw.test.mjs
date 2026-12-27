@@ -320,3 +320,37 @@ test('真的 index.html 通過離線程式的版本檢查', async () => {
   const w = world(); w.page = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   await w.run('install');
 });
+
+test('網頁版本：照瀏覽器規則找 </script> 結尾、註解和 <!-- 裡的 <script>，藏起來的舊版都看得出來', async () => {
+  const v11 = '<script src="app.js?v=11"></script>', v10 = '<script src="app.js?v=10"></script>';
+  for (const page of [
+    v11 + '<script type="application/json">"</script-example><style>"</script>' + v10,   // Codex 給的反例
+    v11 + '<script><!--<script>"</script><!--"</script>' + v10 + '-->',                // <!-- 裡又遇到 <script
+    v11 + '<title><!--</title>' + v10 + '-->',                                           // <title> 裡的 <!-- 不是註解
+    v11 + '<!x <style> >' + v10 + '</style>',                                            // <!x ...> 到 > 就結束
+    v11 + '</p title="><style>">' + v10,                                                 // 結尾標籤引號裡的 <style> 不算
+    v11 + '<a b"><script src="app.js?v=10"></script>',                                   // 屬性名稱裡的引號
+    v11 + '<!-->' + v10 + '-->',                                                         // <!--> 本身就是空註解
+    v11 + '<script src="&#97;pp.js?v=10"></script>', v11 + '<script src="app%2Ejs?v=10"></script>',
+    '<base href="old/">' + v11, v11 + '<svg><style></style></svg>']) {
+    const w = world(); w.page = page;
+    await assert.rejects(w.run('install'), undefined, page);
+  }
+  for (const page of ['<script>if (a </script-x>) {}</script>' + v11, '<script><!--<script></script>"</script>"--></script>' + v11,
+    '<!-- ' + v10 + ' -->' + v11, '<!DOCTYPE html><title>a</title><style>p{}</style><noscript>' + v10 + '</noscript>' + v11]) {
+    const ok = world(); ok.page = page;
+    await ok.run('install');
+  }
+});
+
+test('同一版的離線快取裡存著不合格的網頁：再裝時換成剛確認過的這份，其他檔案照樣不覆寫', async () => {
+  const w = world();
+  await w.run('install');
+  const shell = await w.caches.open('tccfddrone-preflight-shell-11');
+  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=11"></script><script>"</script-x><style>"</script><script src="app.js?v=10"></script>'));
+  await shell.put(SCOPE + 'style.css', new Response('在用的樣式'));
+  w.page = '<script src="app.js?v=11"></script>新抓的網頁';
+  await w.run('install');
+  assert.match(await (await shell.match(SCOPE + 'index.html')).text(), /新抓的網頁/);
+  assert.equal(await (await shell.match(SCOPE + 'style.css')).text(), '在用的樣式');
+});
