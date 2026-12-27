@@ -55,8 +55,9 @@ jobs:
           ids=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=github-pages&per_page=100" --jq '.[].id')
           ok=""
           for id in $ids; do
-            n=$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${id}/statuses" --jq '[.[] | select(.state == "success")] | length')
-            if [ "$n" != "0" ]; then ok=1; break; fi
+            # 每筆部署的狀態也要全部分頁查（一頁只有 30 筆）；有任何一筆 success 就算發布過
+            n=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments/${id}/statuses?per_page=100" --jq '.[] | select(.state == "success") | .id' | wc -l)
+            if [ "$n" -gt 0 ]; then ok=1; break; fi
           done
           first=""; if [ -z "$ok" ]; then first="--first"; fi
           python tools/build_site.py restore "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/" $first

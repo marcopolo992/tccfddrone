@@ -148,7 +148,8 @@ class Site(unittest.TestCase):
         b.check("x.geojson", json.dumps(g).encode(), ver("x.geojson", g), "restricted")
 
     def test_blocked_version_is_never_today_version(self):
-        # 3/1 那版沒通過檢查、暫停使用：到了 3/1 手上只有 1 月那版，不發布（網站維持上一版）
+        # 3/1 那版沒通過檢查、暫停使用：到了 3/1 手上只有 1 月那版，照樣發布（帶著暫停的標記），
+        # 手機才知道先抓好的 3/1 版不能用、會顯示不能當準；不發布的話，網站上的舊清單還把它當成目前最新
         self.geo["限航區_2.geojson"] = geo(4, "2026-03-01")
         self.status["sources"]["restricted"]["versions"][1] = {**ver("限航區_2.geojson", self.geo["限航區_2.geojson"], "2026-03-01"), "blocked": "少了 RCR9"}
         self.status["sources"]["restricted"]["announced"] = [{"effective": "2026-01-01"}, {"effective": "2026-03-01"}]
@@ -156,9 +157,10 @@ class Site(unittest.TestCase):
         b.build("2026-02-01")                                  # 還沒到日子：照常發布，暫停的檔也帶著（下次比對要用）
         out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
         self.assertTrue(out["sources"]["restricted"]["versions"][1]["blocked"])
-        with self.assertRaises(SystemExit) as e:
-            b.build("2026-06-01")
-        self.assertIn("2026-03-01", str(e.exception))
+        b.build("2026-06-01")
+        out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
+        self.assertTrue(out["sources"]["restricted"]["versions"][1]["blocked"])
+        self.assertEqual([a["effective"] for a in out["sources"]["restricted"]["announced"]], ["2026-01-01", "2026-03-01"])
 
     def test_points_are_not_airspace(self):
         g = geo(3); g["features"][1]["geometry"] = {"type": "Point", "coordinates": [121, 24]}
@@ -177,12 +179,32 @@ class Site(unittest.TestCase):
         self.assertIn("restricted", str(e.exception))
 
     def test_announced_version_in_effect_must_be_present(self):
-        # 官方 2026-03-01 的新版已經生效，手上只有 1 月那版：手機會判「不能當準」，所以也不發布
+        # 官方 2026-03-01 的新版已經生效，手上只有 1 月那版：照樣發布，手機用同一套規則會判「不能當準」
         self.status["sources"]["restricted"]["announced"] = [{"effective": "2026-01-01"}, {"effective": "2026-03-01"}]
+        self.save()
+        b.build("2026-06-01")
+        out = json.loads((b.OUT / "data" / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(out["sources"]["restricted"]["announced"][-1]["effective"], "2026-03-01")
+
+    def test_today_version_failing_check_is_not_replaced_by_same_day_older_one(self):
+        # 同一天兩版禁飛區，新的那版（多一個新紅區）欄位不合格：不能悄悄改用舊的那版發布
+        old, new = geo(3), geo(4)
+        new["features"][3]["properties"]["id"] = " "
+        self.geo = {"空拍機紅黃區_old.geojson": old, "空拍機紅黃區_new.geojson": new, "限航區_1.geojson": self.geo["限航區_1.geojson"]}
+        self.status["sources"]["zones"]["versions"] = [ver("空拍機紅黃區_old.geojson", old), ver("空拍機紅黃區_new.geojson", new)]
+        self.status["sources"]["restricted"]["versions"] = self.status["sources"]["restricted"]["versions"][:1]
         self.save()
         with self.assertRaises(SystemExit) as e:
             b.build("2026-06-01")
-        self.assertIn("2026-03-01", str(e.exception))
+        self.assertIn("空拍機紅黃區_new.geojson", str(e.exception))
+
+    def test_restore_refuses_empty_list(self):
+        # 網站回了正常的 JSON，卻少了禁飛區或限航區：不接，免得更新程式從頭抓、失去比對基準
+        for broken in ({"sources": {}}, {"sources": {"zones": self.status["sources"]["zones"]}},
+                       {"sources": {**self.status["sources"], "restricted": {"versions": []}}}):
+            files = self.files(); files["status.json"] = json.dumps(broken).encode()
+            with self.assertRaises(ValueError):
+                b.restore("https://x.github.io/r/", self.site(files))
 
     def test_ci_requires_a_fresh_update_run(self):
         now = b.dt.datetime(2026, 6, 1, 12, tzinfo=b.TW)

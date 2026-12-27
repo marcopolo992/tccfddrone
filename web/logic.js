@@ -123,9 +123,11 @@ const KINDS = ['prohibited', 'restricted', 'danger', 'airport', 'airport200', 'h
 const LOWER = /^(SFC|GND|FL ?\d+|\d+ ?FT( (AMSL|AGL))?)$/;
 const ringOK = r => Array.isArray(r) && r.length >= 4 && r.every(c => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
   && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1];
-export function goodFeature(f) {
+// effective（限航區）：每筆的生效日要跟清單上這一版的一樣，不然就是拿錯檔
+export function goodFeature(f, effective) {
   const g = f?.geometry, p = f?.properties;
-  if (!p || !KINDS.includes(p.kind) || typeof p.id !== 'string' || !p.id || typeof p.lower !== 'string' || !LOWER.test(p.lower)
+  if (!p || !KINDS.includes(p.kind) || typeof p.id !== 'string' || !p.id.trim() || typeof p.lower !== 'string' || !LOWER.test(p.lower)
+    || (effective !== undefined && p.effective !== effective)
     || !/^(Multi)?Polygon$/.test(g?.type) || !Array.isArray(g.coordinates)) return false;
   const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
   return polys.length > 0 && polys.every(poly => Array.isArray(poly) && poly.length > 0 && poly.every(ringOK));
@@ -141,8 +143,10 @@ export function telHref(text) {
 // 要塞堡壘：第二區外緣最遠是 600 + 4000 公尺（要塞堡壘地帶法第 3 條）
 export const FORT_M = 4600;
 
+// 從地面起算：SFC、GND，還有「0 FT」「0FT AGL」這種從零呎開始的寫法
+export const fromGround = lower => /^(SFC|GND|0+ ?FT( (AMSL|AGL))?)$/.test(lower ?? '');
 // 從地面起算、而且是紅區（禁止）的才擋；黃區是有條件、國家公園是要另外申請
-export const blocks = f => ['SFC', 'GND'].includes(f.properties.lower) && f.properties.color !== 'yellow' && f.properties.kind !== 'park';
+export const blocks = f => fromGround(f.properties.lower) && f.properties.color !== 'yellow' && f.properties.kind !== 'park';
 
 // 定位點離邊界這麼近，就當成已經在裡面（手機定位有誤差，邊界線上也算不準）
 export const EDGE_MIN_M = 10;

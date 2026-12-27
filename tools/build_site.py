@@ -23,11 +23,13 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import airspace_update as air   # noqa: E402  欄位檢查跟更新程式用同一套
+
 DATA, WEB, OUT = ROOT / "空域圖資", ROOT / "web", ROOT / "_site"
 SAFE = re.compile(r"[^/\\:?#]+\.geojson")
 REQUIRED = ("zones", "restricted")
-LOWER = re.compile(r"SFC|GND|FL ?\d+|\d+ ?FT(?: (?:AMSL|AGL))?")   # 高度下限的寫法；多一個空白都不行，不然紅區會被當成不是從地面起算
-KINDS = {"prohibited", "restricted", "danger", "airport", "airport200", "heliport", "park", "county", "port"}
+LOWER, KINDS, shape_ok = air.LOWER, air.KINDS, air.shape_ok
 TW = dt.timezone(dt.timedelta(hours=8))
 SCHEDULE = "每天自動檢查兩次（清晨 4 點、中午 12 點左右），有新版會自己換上。"
 
@@ -58,33 +60,17 @@ def check(name, body, v, key=None):
     if not isinstance(feats, list) or not feats:
         raise ValueError(f"{name} 不是正常的圖資檔")
     for f in feats:
-        p = f.get("properties") if isinstance(f, dict) else None
         if not shape_ok(f.get("geometry") if isinstance(f, dict) else None):
             raise ValueError(f"{name} 裡有不是正常範圍（面）的資料")
         # 判斷燈號要用到的欄位都要在；限航區每筆的生效日要跟清單上的一樣
-        if not isinstance(p, dict) or p.get("kind") not in KINDS or not isinstance(p.get("id"), str) or not p["id"] \
-                or not isinstance(p.get("lower"), str) or not LOWER.fullmatch(p["lower"]) \
-                or p.get("effective", None if key == "restricted" else v["effective"]) != v["effective"]:
+        if not air.feature_ok(f, v["effective"] if key == "restricted" else None) \
+                or ("effective" in f["properties"] and f["properties"]["effective"] != v["effective"]):
             raise ValueError(f"{name} 裡有缺欄位或欄位不對的資料")
     if len(feats) != v["count"]:
         raise ValueError(f"{name} 應該有 {v['count']} 筆，實際 {len(feats)} 筆")
     sha = hashlib.sha256(json.dumps(geo, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     if sha != v["sha"]:
         raise ValueError(f"{name} 的內容跟清單上的摘要對不起來")
-
-
-def _ring_ok(r):
-    return isinstance(r, list) and len(r) >= 4 and r[0] == r[-1] and all(
-        isinstance(c, list) and len(c) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < 1000 for x in c)
-        for c in r)
-
-
-def shape_ok(g):
-    """Polygon／MultiPolygon，每一圈至少四個點、頭尾相接、都是數字"""
-    if not isinstance(g, dict) or g.get("type") not in ("Polygon", "MultiPolygon") or not isinstance(g.get("coordinates"), list):
-        return False
-    polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
-    return bool(polys) and all(isinstance(p, list) and p and all(map(_ring_ok, p)) for p in polys)
 
 
 def restore(site, get=get, first=False):
@@ -96,6 +82,10 @@ def restore(site, get=get, first=False):
             print("第一次發布，網站上還沒有圖資，從頭抓。")
             return
         raise
+    # 清單要有禁飛區、限航區，而且各有版本：網站回了空白清單也接下去的話，更新程式會從頭抓，失去上一版的比對基準
+    lacking = [k for k in REQUIRED if not (status.get("sources") or {}).get(k, {}).get("versions")]
+    if lacking:
+        raise ValueError(f"網站上的圖資清單缺了 {'、'.join(lacking)}，接不回來")
     DATA.mkdir(exist_ok=True)
     versions = {v["file"]: (k, v) for k, s in status.get("sources", {}).items() for v in s.get("versions", [])}
     for name in files(status):
@@ -111,9 +101,10 @@ def restore(site, get=get, first=False):
 def usable(status, today):
     """只留下檔案在、而且完整的版本；禁飛區、限航區今天都要有能用的一版，不然就不發布。"""
     files(status)   # 先擋掉怪檔名
-    problems = []
+    problems, warns = [], []
+    pick = lambda vs: [v for v in vs if v["effective"] <= today and not v.get("blocked")][-1:]
     for key, src in status.get("sources", {}).items():
-        keep = []
+        meant, keep = pick(src.get("versions", [])), []
         for v in src.get("versions", []):
             try:
                 check(v["file"], (DATA / v["file"]).read_bytes(), v, key)
@@ -121,6 +112,9 @@ def usable(status, today):
             except (OSError, ValueError) as e:
                 print(f"略過 {v['file']}：{e}")
         src["versions"] = keep
+        # 更新程式選好今天要用的那版檔案不合格：不能悄悄改用同一天的舊版，還留著「剛檢查成功」的時間
+        if key in REQUIRED and meant and meant[0] not in keep:
+            problems.append(f"{key} 今天該用的 {meant[0]['file']} 不完整")
     for key in REQUIRED:
         src = status.get("sources", {}).get(key, {})
         now = [v for v in src.get("versions", []) if v["effective"] <= today and not v.get("blocked")]
@@ -130,7 +124,11 @@ def usable(status, today):
         if not now:
             problems.append(f"{key} 沒有今天能用的完整圖資{err}")
         elif missed:
-            problems.append(f"{key} 的 {missed[-1]} 新版已經生效，手上沒有完整的檔{err}")
+            # 照樣發布：手機用同一套規則，會顯示「新版已經生效，但還沒更新到」（不能當準）。
+            # 不發布的話，網站上還是昨天那份清單，先抓好、現在沒通過檢查的這版在那份裡還沒標暫停，會被當成目前最新
+            warns.append(f"{key} 的 {missed[-1]} 新版已經生效，手上沒有完整的檔{err}；網頁會顯示不能當準")
+    for w in warns:
+        print("注意：" + w)
     if problems:
         raise SystemExit("不發布，網站維持上一版：" + "；".join(problems))
     return status

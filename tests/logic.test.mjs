@@ -318,3 +318,14 @@ test('作業範圍設成只看起飛點，邊界誤差照樣算', () => {
   const far = judge([121.1 + m(1500), 24.05], [red], ['ok'], 0, '2026-12-25', 2000);
   assert.deepEqual([far.light, far.near.length], ['yellow', 1]);     // 2 公里作業範圍內有禁飛區：列出來，燈號不變
 });
+
+test('從零呎起算的紅區也是從地面起就禁飛；限航區生效日不對、代號只有空白都不算正常資料', () => {
+  const sq = { type: 'Polygon', coordinates: [[[121, 24], [121.1, 24], [121.1, 24.1], [121, 24]]] };
+  const f = (lower, more = {}) => ({ type: 'Feature', geometry: sq, properties: { id: 'RCR9', kind: 'restricted', lower, color: 'red', ...more } });
+  for (const lower of ['SFC', 'GND', '0 FT AGL', '0FT AGL', '0 FT', '0 FT AMSL']) assert.equal(blocks(f(lower)), true, lower);
+  for (const lower of ['200 FT', 'FL 0', '10 FT AGL']) assert.equal(blocks(f(lower)), false, lower);
+  assert.equal(goodFeature(f('SFC', { effective: '2027-01-21' }), '2027-01-21'), true);
+  assert.equal(goodFeature(f('SFC', { effective: '2026-12-24' }), '2027-01-21'), false);
+  assert.equal(goodFeature(f('SFC'), '2027-01-21'), false);
+  assert.equal(goodFeature(f('SFC', { id: '  ' })), false);
+});

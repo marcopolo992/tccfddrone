@@ -32,13 +32,21 @@ const stamp = st => Object.values(st?.sources ?? {}).map(s => String(s?.last_try
 // 清單（status.json、完整版清單）的讀、比、寫一次只做一件，兩個同時進行的請求才不會互相蓋掉
 let queue = Promise.resolve();
 const inTurn = job => { const run = queue.then(job); queue = run.catch(() => {}); return run; };
-// 只在比已存的新（或一樣新）時才存；回傳實際存著、比較新的那份
-const putNewer = (cache, url, st) => inTurn(async () => {
+// 只在比已存的新（或一樣新）時才存；回傳實際存著、比較新的那份（排隊版給一般請求用；已經在排隊中的工作直接呼叫 saveNewer）
+async function saveNewer(cache, url, st) {
   const saved = await cache.match(url).then(r => r?.json()).catch(() => null);
   if (saved && stamp(saved) > stamp(st)) return saved;
   await cache.put(url, new Response(JSON.stringify(st), { headers: { 'Content-Type': 'application/json', 'X-Fetched': String(Date.now()) } }));
   return st;
-});
+}
+const putNewer = (cache, url, st) => inTurn(() => saveNewer(cache, url, st));
+
+// 圖資檔像不像樣：每一筆都是有代號、有高度下限的面（跟 logic.js 的 goodFeature 同方向，這裡只擋明顯壞掉的）
+const ring = r => Array.isArray(r) && r.length >= 4 && r.every(c => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]));
+const okFeature = f => typeof f?.properties?.id === 'string' && f.properties.id.trim() && typeof f.properties.lower === 'string'
+  && /^(Multi)?Polygon$/.test(f.geometry?.type) && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
+  && (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates).every(p => Array.isArray(p) && p.length > 0 && p.every(ring));
+const okGeo = g => g?.type === 'FeatureCollection' && Array.isArray(g.features) && g.features.length > 0 && g.features.every(okFeature);
 
 // 畫面確認新版圖資都下載完整後才清舊檔；清單上（新版、上一份完整版）用得到的都留著
 async function prune(cache, complete) {
@@ -54,15 +62,16 @@ async function prune(cache, complete) {
 self.addEventListener('message', e => {
   if (e.data?.type !== 'complete' || !e.data.status) return;
   const reply = ok => e.ports[0]?.postMessage({ ok });
-  e.waitUntil((async () => {
+  // 確認檔案、記成完整版、清舊檔整段排隊做：兩個分頁同時送來時，舊的那次清檔不會刪掉新完整版的檔
+  e.waitUntil(inTurn(async () => {
     const cache = await caches.open(DATA_CACHE), files = Array.isArray(e.data.files) ? e.data.files : [];
-    if (!files.length) return reply(false);
-    for (const f of files) if (!(await cache.match(fileURL(f)))) return reply(false);
+    if (!files.length) return false;
+    for (const f of files) if (!(await cache.match(fileURL(f)))) return false;
     // 比較晚送到的舊訊息不能蓋掉比較新的完整版清單
-    if (await putNewer(cache, COMPLETE, e.data.status) !== e.data.status) return reply(false);
+    if (await saveNewer(cache, COMPLETE, e.data.status) !== e.data.status) return false;
     await prune(cache, e.data.status);
-    reply(true);
-  })().catch(() => reply(false)));
+    return true;
+  }).then(reply, () => reply(false)));
 });
 
 // 把網路上拿到的存起來，回傳要交給畫面的回應
@@ -79,7 +88,7 @@ async function keep(cache, req, r, url, wx) {
   }
   // 圖資檔看起來壞掉（不是 JSON、沒有範圍）就不存，免得蓋掉裝置裡原本完好的那份；裝置裡有完好的就交那份
   if (url.pathname.endsWith('.geojson')) {
-    const ok = await body.text().then(t => { const g = JSON.parse(t); return Array.isArray(g?.features) && g.features.length > 0; }).catch(() => false);
+    const ok = await body.text().then(t => okGeo(JSON.parse(t))).catch(() => false);
     if (!ok) {
       const old = await cache.match(req);
       if (!old) return r;

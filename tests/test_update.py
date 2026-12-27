@@ -209,6 +209,23 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual([bool(v.get("blocked")) for v in s["versions"]], [False, True, True])
         self.assertIn("2027-02-18", s["error"].replace("AMDT 02/27", "2027-02-18"))
 
+    def test_next_issues_out_of_date_order_still_use_good_baseline(self):
+        # 官方首頁把 2/18 列在 1/21 前面：照日期處理，2/18 不能拿還沒被暫停的 1/21 當基準就通過
+        self.site.index = index("2026-12-24", ["2027-02-18", "2027-01-21"])
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertEqual([(v["effective"], bool(v.get("blocked"))) for v in s["versions"]],
+                         [("2026-12-24", False), ("2027-01-21", True), ("2027-02-18", True)])
+
+    def test_zone_without_name_is_not_stored(self):
+        # 新的一筆紅區沒有名稱（代號）：整份先不採用、記成沒成功，不能存進去之後在發布時被悄悄丟掉
+        first = self.run_update()["zones"]
+        self.site.gis.layers["UAV_fs/FeatureServer/3"].append((row("  "), square(119.6, 23.5)))
+        s = self.run_update("2026-12-26")["zones"]
+        self.assertIn("欄位不完整", s["error"])
+        self.assertEqual(s["versions"], first["versions"])
+
     def test_next_issue_failing_on_its_effective_day_is_blocked(self):
         # 1/20 先抓好 1/21 版；1/21 當天官方首頁還把它列為下一版，才發現 12/24 更正加了 RCR9：1/21 版不能換上
         self.run_update("2027-01-20")

@@ -36,6 +36,42 @@ class DataProblem(Exception):
     """抓到的資料跟預期不同，不能採用。"""
 
 
+# ---------- 每筆範圍的欄位檢查（存檔前、發布前都用這一套；手機上 logic.js 的 goodFeature 是同樣的規則） ----------
+LOWER = re.compile(r"SFC|GND|FL ?\d+|\d+ ?FT(?: (?:AMSL|AGL))?")   # 高度下限的寫法；多一個空白都不行，不然紅區會被當成不是從地面起算
+KINDS = {"prohibited", "restricted", "danger", "airport", "airport200", "heliport", "park", "county", "port"}
+
+
+def _ring_ok(r):
+    return isinstance(r, list) and len(r) >= 4 and r[0] == r[-1] and all(
+        isinstance(c, list) and len(c) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < 1000 for x in c)
+        for c in r)
+
+
+def shape_ok(g):
+    """Polygon／MultiPolygon，每一圈至少四個點、頭尾相接、都是數字"""
+    if not isinstance(g, dict) or g.get("type") not in ("Polygon", "MultiPolygon") or not isinstance(g.get("coordinates"), list):
+        return False
+    polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
+    return bool(polys) and all(isinstance(p, list) and p and all(map(_ring_ok, p)) for p in polys)
+
+
+def feature_ok(f, effective=None):
+    """判斷燈號要用到的欄位都在、格式對；給了 effective（限航區）就要每筆的生效日都一樣"""
+    p = f.get("properties") if isinstance(f, dict) else None
+    return isinstance(p, dict) and shape_ok(f.get("geometry")) and p.get("kind") in KINDS \
+        and isinstance(p.get("id"), str) and bool(p["id"].strip()) \
+        and isinstance(p.get("lower"), str) and bool(LOWER.fullmatch(p["lower"])) \
+        and (effective is None or p.get("effective") == effective)
+
+
+def validate(geo, effective=None):
+    """整份都要合格才採用：不合格的存進去，發布時會被擋下，等於這次的新資料（例如新的紅區）不見了"""
+    bad = [f for f in geo["features"] if not feature_ok(f, effective)]
+    if bad:
+        p = bad[0].get("properties") if isinstance(bad[0], dict) else None
+        raise DataProblem(f"有 {len(bad)} 筆範圍的欄位不完整或格式不對（例如「{str((p or {}).get('id', ''))[:30]}」），先不採用")
+
+
 # 民航局主站的 IPv6 連不通，先試它會白等 21 秒，所以讓 IPv4 排前面
 _lookup = socket.getaddrinfo
 socket.getaddrinfo = lambda *a, **k: sorted(_lookup(*a, **k), key=lambda x: x[0] != socket.AF_INET)
@@ -408,7 +444,8 @@ def _store(folder, versions, geo, meta, strict=False):
 
 def update_restricted(folder, src, today, get):
     idx = parse_index(get(EAIP).decode("utf-8", "replace"))
-    issues = idx["current"] + idx["next"]
+    # 依生效日排好再處理：前一版被暫停使用了，後一版才會改跟更前面能用的版本比（官方網頁的列出順序不一定照日期）
+    issues = sorted(idx["current"] + idx["next"], key=lambda i: i["effective"])
     src["announced"] = [{k: i[k] for k in ("effective", "published", "amdt")} for i in issues]
     versions, problems = src.get("versions", []), []
     link = lambda i: EAIP + urllib.parse.quote(i["folder"]) + "/eAIP/RC-ENR%205.1-zh-TW.html"
@@ -418,6 +455,7 @@ def update_restricted(folder, src, today, get):
         try:
             url = link(i)
             geo = parse_enr51(page.result().decode("utf-8"), i)
+            validate(geo, i["effective"])
             if len({_area(f) for f in geo["features"]}) < MIN_RESTRICTED:
                 raise DataProblem(f"只讀到 {len({_area(f) for f in geo['features']})} 個限航區代號，平常有 29 個左右，先不採用")
             versions = _store(folder, versions, geo, {
@@ -479,6 +517,7 @@ def update_zones(folder, src, today, get):
     known = {shape(f) for f in main}
     main += [f for f in extra if shape(f) not in known]
     geo = merge([z for z in map(zone, main) if z] + [port(f) for f in ports] + [park(f) for f in parks])
+    validate(geo)
     for kind, least in (("airport", 10), ("airport200", 10), ("county", 1000), ("port", 1), ("park", 1)):
         if sum(f["properties"]["kind"] == kind for f in geo["features"]) < least:
             raise DataProblem(f"民航局圖台的資料少了「{kind}」這一類，需要人工確認")

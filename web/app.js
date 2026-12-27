@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
+import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -26,6 +26,8 @@ async function getJSON(url) {
 // loading：正在幫哪一天重讀、是第幾次（過了午夜讀比較久時不要每分鐘重來；被別的重讀取代了就不算）
 // latest：最近一次拿到的官方清單（原樣，不含回退）。讀不到清單時拿它重算，回退的原因才不會不見
 let loadRound = 0, loading = null, latest = null;
+// 清單的新舊：看裡面最近一次檢查的時間（跟離線快取用同一套）
+const stamp = st => Object.values(st?.sources ?? {}).map(s => Date.parse(s?.last_try ?? '') || 0).reduce((a, b) => Math.max(a, b), 0);
 async function load() {
   const mine = ++loadRound, now = new Date(), day = twDate(now);
   loading = { day, mine };
@@ -40,6 +42,10 @@ async function load() {
     note = latest ? '剛剛重讀圖資沒成功，先用之前讀到的版本（日期見下方）。'
       : prev ? '讀不到最新的圖資清單，先用這台裝置上次完整下載的版本（日期見下方）。' : '讀不到圖資。第一次使用要先連上網路。';
     st = latest ?? prev;
+  } else if (latest && stamp(st) < stamp(latest)) {
+    // 拿到的清單比之前讀過的舊（手機空間不夠、新清單沒存進離線快取，離線時就只拿得到舊的）：
+    // 不能用它蓋掉新清單，新清單已經暫停使用、撤掉的版本才不會又被拿出來用
+    st = latest; note = '拿到的圖資清單比之前讀過的舊，先用之前讀到的版本（日期見下方）。';
   }
   try { await apply(st, offline, mine, prev, now, note); }
   catch (e) {
@@ -78,6 +84,7 @@ async function loadFixed() {
 
 // 一個來源：今天該用的那版，加上還沒生效的下一版（手機離線時到了生效日照樣能換版），全部下載、檢查
 async function fetchSource(src, key, now) {
+  if (!src) return { f: freshness(src, now, LIMITS[key]), feats: null, all: false, files: [] };
   const f = freshness(src, now, LIMITS[key]);
   if (!f.active) return { f, feats: null, all: false, files: [] };
   const files = (src.versions ?? []).filter(v => !v.blocked && v.effective >= f.active.effective);
@@ -85,7 +92,9 @@ async function fetchSource(src, key, now) {
     try {
       const [geo] = await getJSON('data/' + encodeURIComponent(v.file));
       // 筆數要跟清單上寫的一樣、每筆都是正常的範圍，不然就是檔案壞掉或沒下載完整
-      if (!Array.isArray(geo?.features) || !geo.features.length || (v.count != null && geo.features.length !== v.count) || !geo.features.every(goodFeature)) return null;
+      // 限航區每筆的生效日也要跟清單上這版的一樣
+      const eff = key === 'restricted' ? v.effective : undefined;
+      if (!Array.isArray(geo?.features) || !geo.features.length || (v.count != null && geo.features.length !== v.count) || !geo.features.every(x => goodFeature(x, eff))) return null;
       return geo.features;
     } catch { return null; }
   }));
@@ -94,9 +103,10 @@ async function fetchSource(src, key, now) {
 
 // 回退用的舊清單，只能用新清單還認得的版本：新清單標成暫停使用的、已經撤掉的，舊清單裡那份也不能用
 // 新清單公告的生效日也照新清單算，今天該生效的新版沒拿到就是「不能當準」
+// 新清單沒有這一項、或一個版本都沒有：認不出哪些能用，就不回退
 function trusted(back, src) {
   const now = (src?.versions ?? []).filter(v => !v.blocked), first = src?.versions?.[0]?.effective;
-  if (!first) return back;
+  if (!back || !first) return null;
   const files = new Set(now.map(v => v.file)), days = new Set(now.map(v => v.effective));
   return { ...back, announced: src.announced ?? back.announced,
     versions: (back.versions ?? []).filter(v => !v.blocked && (files.has(v.file) || days.has(v.effective) || v.effective < first)) };
@@ -111,15 +121,17 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
   for (const key of Object.keys(LABEL)) {
     const src = st?.sources?.[key];
     let r = await fetchSource(src, key, now), use = src;
-    const back = prev?.sources?.[key];
-    if (!r.feats && back && JSON.stringify(back) !== JSON.stringify(src)) {
-      const b = await fetchSource(trusted(back, src), key, now);
+    const back = prev?.sources?.[key], safe = trusted(back, src);
+    if (!r.feats && safe && JSON.stringify(back) !== JSON.stringify(src)) {
+      const b = await fetchSource(safe, key, now);
       if (b.feats) {
-        // 新清單上今天該用的版本比較新，卻沒下載到：等於今天生效的新版沒拿到，不能當準
-        const newer = r.f.active && r.f.active.effective > b.f.active.effective;
-        r = { ...b, f: { ...b.f, level: newer || b.f.level === 'bad' ? 'bad' : 'warn',
-          text: `新版圖資沒下載完整，先用這台裝置上次完整下載的版本${newer ? `；${r.f.active.effective} 生效的新版沒拿到` : ''}` } };
-        use = back; fell.push(LABEL[key]);
+        // 只有跟新清單今天該用的是同一個檔，才算「同一份資料」（要注意）；檔案不一樣，內容就可能少了新的紅區，不能當準。
+        // 地圖上還是先畫出來，讓人有個參考
+        const same = r.f.active && r.f.active.file === b.f.active.file;
+        r = { ...b, f: { ...b.f, level: same && b.f.level !== 'bad' ? 'warn' : 'bad',
+          text: same ? '新版圖資沒下載完整，先用這台裝置上次完整下載的同一版'
+            : `新版圖資沒下載完整，地圖上先畫這台裝置上次完整下載的版本，不能當準${r.f.active ? `；今天該用的是 ${r.f.active.effective} 的版本` : ''}` } };
+        use = safe; fell.push(LABEL[key]);
       }
     }
     if (r.feats) { fresh[key] = r.f; features.push(...r.feats); }
@@ -133,7 +145,7 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
   latest = st?.sources ? st : latest;
   status = st && { ...st, sources: { ...st.sources, ...sources } };
   today = twDate(now); state = { fresh, features, ready: true, offline };
-  reloadNote = note || (fell.length ? `${fell.join('、')}的新版沒下載完整，先用這台裝置上次完整下載的版本（日期見下方）。` : '');
+  reloadNote = note || (fell.length ? `${fell.join('、')}的新版沒下載完整，先用這台裝置上次完整下載的版本${Object.values(fresh).some(f => f.level === 'bad') ? '，這次的結果不能當準' : ''}（原因見下方）。` : '');
   // 這一版每個要用的檔都下載完整了，才告訴離線快取「這一版可以留著當備援、更舊的可以清」
   if (complete && !fell.length) tellOffline(status, files);
   show();
@@ -224,7 +236,7 @@ function reason(f) {
   li.append(el('strong', title(p)));
   li.append(el('p', p.kind === 'airport200' ? '離地約 60 公尺（200 呎）以上禁飛。'
     : p.color === 'yellow' ? `有條件限制，照下面的官方說明做；看不懂就先${p.phones?.length ? '打電話' : ''}問主管機關。`
-    : ['SFC', 'GND'].includes(p.lower) ? '從地面起就禁飛，沒核准不能飛。' : `管制從 ${p.lower} 開始，往上到 ${p.upper}。`));
+    : fromGround(p.lower) ? '從地面起就禁飛，沒核准不能飛。' : `管制從 ${p.lower} 開始，往上到 ${p.upper}。`));
   if (p.end && p.end < today) li.append(el('p', `官方寫的期限（${p.end}）已經過了，但圖台上還列著，先當作還有效，有疑問請問主管機關。`));
   calls(li, p);
   const n = notes(p); if (n) li.append(n);
@@ -663,7 +675,13 @@ $('refresh').onclick = async () => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); tick(); } });
 // 時間一直走：日落、過了整點、氣象變舊都要跟著改
 // 過了午夜要馬上換成當天生效的版本（例如 00:00 生效的新限航區），不等半小時一次的重讀
-const tick = () => { if (twDate() !== today && !(loading?.day === twDate() && loading.mine === loadRound)) load(); if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };
+const tick = () => {
+  if (twDate() !== today) {
+    // 換日了：今天的版本還沒選好之前，不能拿昨天的圖資下結論（網路慢時新版可能要等很久）
+    if (state.ready) { state = { ...state, ready: false }; $('datanote').hidden = false; $('datanote').firstChild.textContent = '換日了，正在確認今天該用的圖資…'; }
+    if (!(loading?.day === twDate() && loading.mine === loadRound)) load();
+  }
+  if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };
 setInterval(tick, 60000);
 setInterval(load, 30 * 60000);
 
