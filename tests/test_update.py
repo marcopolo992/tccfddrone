@@ -228,7 +228,7 @@ class UpdateTest(unittest.TestCase):
         s = self.run_update("2026-12-26")["zones"]
         self.assertIn("欄位不完整", s["error"])
         self.assertEqual([v["file"] for v in s["versions"]], [v["file"] for v in first["versions"]])
-        self.assertEqual(s["announced"], [{"effective": "2026-12-26"}])
+        self.assertEqual(s["announced"][0]["effective"], "2026-12-26")
 
     def test_withdrawn_middle_issue_is_not_a_baseline(self):
         # 原本有 12/24、1/15、1/21 三版；官方撤回 1/15、12/24 更正加了 RCR9、1/21 沒有 RCR9：
@@ -262,6 +262,32 @@ class UpdateTest(unittest.TestCase):
         # 只是連不上、基準沒變：不暫停
         t = UpdateTest("test_network_error_does_not_block_next_issue"); t.setUp(); t.test_network_error_does_not_block_next_issue()
 
+    def test_three_issues_middle_timeout_later_one_still_checked(self):
+        # 目前版更正多了 RCR9；中間版（1/21）這次逾時；最後一版（2/18）抓到了但沒有 RCR9：兩版都要暫停
+        self.site.index = index("2026-12-24", ["2027-01-21", "2027-02-18"])
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        self.site.fail = {"2027_01_21"}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertEqual([(v["effective"], bool(v.get("blocked"))) for v in s["versions"]],
+                         [("2026-12-24", False), ("2027-01-21", True), ("2027-02-18", True)])
+
+    def test_current_issue_page_with_no_areas_is_blocked(self):
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertIn("一個限航區都沒讀到", s["error"])
+        self.assertTrue(next(v for v in s["versions"] if v["effective"] == "2026-12-24").get("blocked"))
+
+    def test_official_edit_time_is_kept(self):
+        # 同一天官方改第二次：版本記下內容是哪個編輯時間的，公告記下官方最新的編輯時間
+        self.run_update()
+        self.site.gis.edited = dt.datetime(2026, 12, 24, 15, tzinfo=air.TW)
+        self.site.gis.short = 3
+        s = self.run_update("2026-12-25")["zones"]
+        self.assertEqual(s["announced"][0]["edited"], "2026-12-24T15:00:00+08:00")
+        self.assertEqual(s["versions"][-1]["edited"], "2026-12-24T10:00:00+08:00")
+
     def test_current_issue_with_too_few_codes_is_blocked(self):
         # 目前版這次只讀到很少的代號：先前存好的目前版也暫停，手機顯示不能當準
         self.run_update()
@@ -277,7 +303,7 @@ class UpdateTest(unittest.TestCase):
         self.site.gis.short = 3
         s = self.run_update("2026-12-26")["zones"]
         self.assertIn("只拿到", s["error"])
-        self.assertEqual(s["announced"], [{"effective": "2026-12-26"}])
+        self.assertEqual(s["announced"][0]["effective"], "2026-12-26")
 
     def test_tampered_local_file_gets_no_valid_digest(self):
         # 裝置上的紅區檔被改成黃區（檔名、筆數不變），官方內容沒變：用官方內容重寫，不替改過的檔產生正確摘要

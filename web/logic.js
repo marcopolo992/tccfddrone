@@ -17,6 +17,10 @@ export function freshness(src, now = new Date(), { warn = CHECK_WARN_DAYS, bad =
   if (!active) return { level: 'bad', active: null, text: '還沒有可用的圖資' };
   const missed = (src.announced ?? []).filter(a => a.effective <= today && a.effective > active.effective).at(-1);
   if (missed) return { level: 'bad', active, text: `${missed.effective} 的新版已經生效，但還沒更新到` };
+  // 同一天官方又改了一次（編輯時間比手上這版晚），這次卻沒抓到：一樣不能當準
+  const last = (src.announced ?? []).at(-1);
+  if (last?.edited && active.edited && Date.parse(last.edited) > Date.parse(active.edited) && last.effective <= today)
+    return { level: 'bad', active, text: `官方 ${last.edited.slice(5, 16).replace('T', ' ')} 又更新過，但還沒抓到` };
   const days = src.last_ok ? (now - new Date(src.last_ok)) / DAY : Infinity;
   if (Number.isNaN(days)) return { level: 'bad', active, text: '看不懂上次檢查的時間' };
   if (days < -2 / 24) return { level: 'warn', active, text: '上次檢查的時間比現在還晚，手機時間可能不對' };

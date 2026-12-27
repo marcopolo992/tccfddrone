@@ -245,7 +245,7 @@ def parse_enr51(page, issue):
     if lost:
         raise DataProblem("內文提到但沒有範圍：" + "、".join(sorted(lost)))
     if not feats:
-        raise DataProblem("一個限航區都沒讀到")
+        raise Shrunk("一個限航區都沒讀到")
     return {"type": "FeatureCollection", "features": feats}
 
 
@@ -471,7 +471,6 @@ def update_restricted(folder, src, today, get):
     link = lambda i: EAIP + urllib.parse.quote(i["folder"]) + "/eAIP/RC-ENR%205.1-zh-TW.html"
     with ThreadPoolExecutor(2) as pool:
         pages = [pool.submit(get, link(i)) for i in issues]
-    done = set()
     for i, page in zip(issues, pages):
         try:
             url = link(i)
@@ -483,7 +482,6 @@ def update_restricted(folder, src, today, get):
                 # 檔名帶內容碼：官方同一天發修正版時網址會變，手機不會拿到舊快取
                 "file": f"限航區_飛航指南_{i['effective']}生效_{_digest(geo)}.geojson",
                 "effective": i["effective"], "published": i["published"], "amdt": i["amdt"], "url": url}, strict=True)
-            done.add(i["effective"])
         except Exception as e:
             problems.append(f"{i['amdt']}：{_why(e)}")
             # 還沒生效的下一版這次內容沒通過檢查：之前先抓好的那份標成「暫停使用」，到日子也不會自動換上
@@ -492,10 +490,10 @@ def update_restricted(folder, src, today, get):
             # 已經是目前版的，比前一版少了範圍也一樣暫停（之前先抓好時沒發現，現在才發現少了一塊）
             if (isinstance(e, Shrunk) or i["effective"] > today or i in idx["next"]) and not isinstance(e, OSError):
                 versions = [{**v, "blocked": _why(e)} if v["effective"] == i["effective"] else v for v in versions]
-    # 這次沒重新檢查到的版本（例如下載逾時），也要跟現在前面最近一個能用的版本再比一次：
-    # 目前版更正、多了一塊，先抓好的下一版沒有這塊，就算這次沒連上也要暫停
+    # 全部處理完，從目前版開始照日期每一版再跟「前面最近一個能用的版本」比一次（前一版剛被暫停，後一版就改跟更前面的比）：
+    # 目前版更正、多了一塊，中間那版這次下載逾時、後一版又只跟中間那版比過，都會在這裡擋下
     for k, v in enumerate(versions):
-        if v["effective"] < official or v["effective"] in done or v.get("blocked"):
+        if v["effective"] < official or v.get("blocked"):
             continue
         base = [x for x in versions[:k] if not x.get("blocked") and (folder / x["file"]).exists()]
         if base and (folder / v["file"]).exists():
@@ -536,10 +534,12 @@ def update_zones(folder, src, today, get):
     # 先問官方的更新日期並記下來：後面哪一層沒抓完整、內容沒通過檢查，手機才知道官方已經有新版、手上的不能當準
     stat = _ask(get, "NFZ/FeatureServer/0", f="json", outStatistics=json.dumps([
         {"statisticType": "max", "onStatisticField": "last_edited_date", "outStatisticFieldName": "d"}]))
-    day = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW).date().isoformat()
+    when = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW)
+    day, edited = when.date().isoformat(), when.isoformat(timespec="seconds")
     if day > today:
         raise DataProblem(f"民航局圖台的更新日期 {day} 比今天還晚")
-    src["announced"] = [{"effective": max([day] + [v["effective"] for v in src.get("versions", [])[-1:]])}]
+    # 連確切的編輯時間也記：同一天官方改了第二次、這次又沒抓完整，手機才知道手上的不是最新的
+    src["announced"] = [{"effective": max([day] + [v["effective"] for v in src.get("versions", [])[-1:]]), "edited": edited}]
     with ThreadPoolExecutor(3) as pool:   # 一次最多三個連線，不要給民航局添麻煩
         main, ports, parks = (_layer(get, x, pool) for x in (
             "UAV_fs/FeatureServer/3", "Commercial_Port_fs/FeatureServer/4", "National_Park_fs/FeatureServer/0"))
@@ -561,7 +561,7 @@ def update_zones(folder, src, today, get):
     if last and last["sha"] == sha:      # 內容沒變，只把官方更新日期往前推
         if not _matches(folder / last["file"], sha):   # 裝置上的檔被改過：用剛檢查過的官方內容重寫
             _write(folder / last["file"], geo)
-        last["effective"] = max(day, last["effective"])
+        last["effective"], last["edited"] = max(day, last["effective"]), edited
         return
     base = _load(folder / last["file"]) if last else None
     if base:
@@ -572,7 +572,7 @@ def update_zones(folder, src, today, get):
     changes = compare(base, geo) if base else None
     if changes:
         src["log"] = ([{"date": today, "changes": changes[:200], "total": len(changes)}] + src.get("log", []))[:30]
-    entry = {"file": file, "effective": day, "count": len(geo["features"]), "sha": sha, "changes": (changes or [])[:200] if base else None}
+    entry = {"file": file, "effective": day, "edited": edited, "count": len(geo["features"]), "sha": sha, "changes": (changes or [])[:200] if base else None}
     src["versions"] = [v for v in versions if v["file"] != file][-1:] + [entry]
 
 

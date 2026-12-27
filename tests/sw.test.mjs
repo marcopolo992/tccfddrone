@@ -18,7 +18,7 @@ function world() {
     async put(r, res) { if (this.fail) throw new Error('QuotaExceededError'); this.m.set(keyOf(r), res.clone()); }
     async delete(r) { return this.m.delete(keyOf(r)); }
     async keys() { if (this.gate) { const g = this.gate; this.gate = null; await g; } return [...this.m.keys()].map(url => ({ url })); }
-    async addAll(list) { for (const u of list) this.m.set(new URL(u, SCOPE).href, new Response(w.page ?? '<script src="app.js?v=9">')); }
+    async addAll(list) { for (const u of list) this.m.set(new URL(u, SCOPE).href, new Response(w.page ?? '<script src="app.js?v=10">')); }
   }
   const caches = {
     async open(k) { if (!stores.has(k)) stores.set(k, new Store()); return stores.get(k); },
@@ -52,7 +52,7 @@ test('換程式版本：圖資和完整清單搬過來，舊程式清掉，別�
   await old.put(SCOPE + 'app.js', new Response('old app'));
   await (await w.caches.open('someone-else')).put('k', new Response('keep'));
   await w.run('install'); await w.run('activate');
-  assert.deepEqual((await w.caches.keys()).sort(), ['someone-else', 'tccfddrone-preflight-data', 'tccfddrone-preflight-shell-9']);
+  assert.deepEqual((await w.caches.keys()).sort(), ['someone-else', 'tccfddrone-preflight-data', 'tccfddrone-preflight-shell-10']);
   const data = await w.data();
   assert.ok(await data.match(SCOPE + 'data/a.geojson'));
   assert.ok(await data.match(SCOPE + 'data/status.json?complete=1'));
@@ -220,8 +220,32 @@ test('部署中途拿到舊網頁：不存進離線快取；安裝時網頁版�
   await w.run('install');
   w.net = async () => new Response('<script src="app.js">', { status: 200 });
   await w.get(SCOPE + 'index.html');
-  assert.match(await (await (await w.caches.open('tccfddrone-preflight-shell-9')).match(SCOPE + 'index.html')).text(), /app\.js\?v=9/);
+  assert.match(await (await (await w.caches.open('tccfddrone-preflight-shell-10')).match(SCOPE + 'index.html')).text(), /app\.js\?v=10/);
   const w2 = world(); w2.page = '<script src="app.js">';
   await assert.rejects(w2.run('install'));
-  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-9'));
+  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-10'));
+});
+
+test('安裝失敗不動到已經在用的離線程式；v=100 不算 v=10', async () => {
+  const w = world();
+  await w.run('install');
+  const shell = await w.caches.open('tccfddrone-preflight-shell-10');
+  await shell.put(SCOPE + 'app.js?v=10', new Response('在用的程式'));
+  w.page = '<script src="app.js?v=100">';
+  await assert.rejects(w.run('install'));
+  assert.equal(await (await shell.match(SCOPE + 'app.js?v=10')).text(), '在用的程式');
+  assert.ok(!(await w.caches.keys()).some(k => k.endsWith('-installing')));
+});
+
+test('清單上摘要是全零（更新程式知道內容對不上）：算不了摘要的環境也不收、不蓋掉', async () => {
+  const w = world();
+  w.ctx.self.crypto = undefined;
+  const A = GEO(2);
+  w.net = async () => new Response(A, { status: 200 });
+  await w.get(SCOPE + 'data/a.geojson');
+  w.net = async () => json({ sources: { zones: { last_try: '2026-12-27T12:00:00+08:00', versions: [{ file: 'a.geojson', count: 2, file_sha: '0'.repeat(64) }] } } });
+  await w.get(SCOPE + 'data/status.json');
+  w.net = async () => new Response(GEO(2).replace('"Z1"', '"Z9"'), { status: 200 });
+  const r = await w.get(SCOPE + 'data/a.geojson');
+  assert.equal(r.headers.get('X-Offline'), '1');
 });

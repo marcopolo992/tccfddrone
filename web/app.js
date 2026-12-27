@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=9';
+import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=10';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -25,7 +25,8 @@ async function getJSON(url) {
 // 每次重讀都拿一個號碼；慢的舊請求晚回來，不能蓋掉新的結果
 // loading：正在幫哪一天重讀、是第幾次（過了午夜讀比較久時不要每分鐘重來；被別的重讀取代了就不算）
 // latest：最近一次拿到的官方清單（原樣，不含回退）。讀不到清單時拿它重算，回退的原因才不會不見
-let loadRound = 0, loading = null, latest = null;
+// applied：畫面上這份結果是用哪個時間的清單算的；done：最後一次重讀做完了沒（做完時的號碼）
+let loadRound = 0, loading = null, latest = null, applied = 0, doneRound = 0;
 // 清單的新舊：看裡面最近一次檢查的時間（跟離線快取用同一套）
 const stamp = st => Object.values(st?.sources ?? {}).map(s => Date.parse(s?.last_try ?? '') || 0).reduce((a, b) => Math.max(a, b), 0);
 async function load() {
@@ -36,11 +37,19 @@ async function load() {
   try { [st, offline] = await getJSON('data/status.json'); } catch { /* 下面改用別份 */ }
   // 一拿到比較新的清單就記住（還沒讀完整版清單、圖資還沒下載完也算）：同時進行的另一次重讀拿到舊清單時，才蓋不掉它
   const known = latest;
-  if (st?.sources && stamp(st) > stamp(latest)) latest = st;
+  if (st?.sources && stamp(st) > stamp(latest)) {
+    latest = st;
+    // 已經知道有比畫面上更新的清單：新圖資下載完之前，不能再用舊的範圍下結論
+    if (state.ready && stamp(st) > applied) { state = { ...state, ready: false }; renderVerdict(); }
+  }
   // 這台裝置上次完整下載的那一版：新版哪一項沒下載完整，那一項就改用這份
   try { [prev] = await getJSON('data/status.json?complete=1'); } catch { /* 沒有 */ }
   if (!prev?.sources) prev = null;
-  if (mine !== loadRound) return;
+  if (mine !== loadRound) {
+    // 這次被後來的重讀取代了：後來那次已經做完、用的卻是比較舊的清單（這份新清單晚到），要再讀一次
+    if (doneRound === loadRound && stamp(latest) > applied) load();
+    return;
+  }
   // 剛拿到的、之前讀過的、這台裝置上次完整下載的，三份裡用最新的那份決定哪些版本能用
   // （手機空間不夠、新清單沒存進離線快取時，離線只拿得到舊清單；已經暫停使用、撤掉的版本不能又被拿出來用）
   const newest = [st, latest, prev].filter(x => x?.sources).reduce((a, b) => (a && stamp(a) >= stamp(b) ? a : b), null);
@@ -54,10 +63,11 @@ async function load() {
     // 清單格式怪到算不出來：不能留著上一次的結論，改成「圖資不能當準」
     if (mine !== loadRound) return;
     const bad = { level: 'bad', active: null, text: `圖資清單看不懂（${e.message}）` };
-    state = { fresh: { zones: bad, restricted: { ...bad } }, features: [...parks ?? []], ready: true, offline };
+    state = { fresh: { zones: bad, restricted: { ...bad } }, features: [...parks ?? []], ready: true, offline }; applied = stamp(st);
     reloadNote = '圖資清單看不懂，這次的結果不能當準，請按「重新讀取」或看官方圖台。';
     show();
   }
+  if (mine === loadRound) doneRound = mine;
   if (mine === loadRound && twDate() !== day) load();   // 讀的時候剛好過了午夜：用新的日期再選一次版本
 }
 
@@ -88,8 +98,9 @@ async function loadFixed() {
 async function fetchSource(src, key, now) {
   if (!src) return { f: freshness(src, now, LIMITS[key]), feats: null, all: false, files: [] };
   const f = freshness(src, now, LIMITS[key]);
-  if (!f.active) return { f, feats: null, all: false, files: [] };
-  const files = (src.versions ?? []).filter(v => !v.blocked && v.effective >= f.active.effective);
+  // 今天沒有能用的版本：還沒生效的下一版照樣先下載（明天離線也有得用），今天的判斷維持不能當準
+  const files = (src.versions ?? []).filter(v => !v.blocked && (f.active ? v.effective >= f.active.effective : v.effective > twDate(now)));
+  if (!f.active && !files.length) return { f, feats: null, all: false, files: [] };
   const got = await Promise.all(files.map(async v => {
     try {
       const r = await fetch('data/' + encodeURIComponent(v.file));
@@ -97,7 +108,8 @@ async function fetchSource(src, key, now) {
       const bytes = await r.arrayBuffer();
       // 位元組摘要要跟清單上的一樣：網址對、內容卻是別份（快取錯配）時，筆數、格式都對也看不出來
       // （沒加密的本機區網版不能算摘要，只能跳過）
-      if (v.file_sha && globalThis.crypto?.subtle && await sha256hex(bytes) !== v.file_sha) return null;
+      // 摘要是全零：更新程式已經知道這個檔的內容跟清單對不上，不管能不能算摘要都不收
+      if (/^0+$/.test(v.file_sha ?? '') || (v.file_sha && globalThis.crypto?.subtle && await sha256hex(bytes) !== v.file_sha)) return null;
       const geo = JSON.parse(new TextDecoder().decode(bytes));
       // 筆數要跟清單上寫的一樣、每筆都是正常的範圍，不然就是檔案壞掉或沒下載完整
       // 限航區每筆的生效日也要跟清單上這版的一樣
@@ -106,7 +118,7 @@ async function fetchSource(src, key, now) {
       return geo.features;
     } catch { return null; }
   }));
-  return { f, feats: got[files.indexOf(f.active)], all: got.every(Boolean), files: files.map(v => v.file) };
+  return { f, feats: f.active ? got[files.indexOf(f.active)] : null, all: got.every(Boolean), files: files.map(v => v.file) };
 }
 
 // 回退用的舊清單，只能用新清單還認得的版本：新清單標成暫停使用的、已經撤掉的，舊清單裡那份也不能用
@@ -157,6 +169,7 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
   // 下載圖資的時候又拿到了比較新的清單（另一次重讀）：這次的結果不能用，用新清單再算一次
   if (latest && stamp(st) < stamp(latest)) { load(); return; }
   if (st?.sources && stamp(st) >= stamp(latest)) latest = st;
+  applied = stamp(st);
   status = st && { ...st, sources: { ...st.sources, ...sources } };
   today = twDate(now); state = { fresh, features, ready: true, offline };
   // 清單本身的狀況和哪一項回退了，兩件事都要寫，不能只留一個
@@ -548,6 +561,8 @@ function clearHere(heading, text) {
 }
 
 $('copy').onclick = async () => {
+  renderVerdict();   // 複製前重算一次：過了午夜、清單換了，不能複製到舊的結論
+  if (!lastText) { $('copied').textContent = '現在沒有可以複製的結果。'; return; }
   try { await navigator.clipboard.writeText(lastText); $('copied').textContent = '已複製，可以貼到群組。裡面有精確座標，傳出去前想一下。'; }
   catch { $('copied').textContent = '這個瀏覽器不能自動複製，請直接截圖。'; }
 };

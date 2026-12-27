@@ -1,23 +1,32 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
 // 名稱帶專案前綴：同一個 github.io 網域底下可能還有別的網站，只清自己的舊快取
 // 程式（網頁本身）跟著版本換；圖資和氣象另外放，換程式版本時不會跟著被清掉
-const V = '9';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
-const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-9', DATA_CACHE = PREFIX + 'data';
+const V = '10';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
+const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-10', DATA_CACHE = PREFIX + 'data';
 const mine = k => k.startsWith(PREFIX);
 // app.js、logic.js 帶版本號（跟 index.html、app.js 的 import 一致），換版時新舊程式不會混用
-const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=9', 'logic.js?v=9', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=10', 'logic.js?v=10', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));
 
 // 安裝時抓到的網頁要是這一版（引用 app.js?v=這版）；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
-self.addEventListener('install', e => e.waitUntil(caches.open(SHELL_CACHE).then(async c => {
-  await c.addAll(SHELL);
-  for (const u of ['./', 'index.html']) {
-    const page = await (await c.match(new URL(u, self.registration.scope).href))?.text();
-    if (!page?.includes(`app.js?v=${V}`)) { await caches.delete(SHELL_CACHE); throw new Error('網頁跟程式版本對不起來'); }
-  }
-}).then(() => self.skipWaiting())));
+// 先裝進暫存的快取，確認無誤才搬進這一版的快取：失敗時不會動到已經在用的離線程式
+const THIS_VERSION = new RegExp(`app\\.js\\?v=${V}(?![0-9])`);
+self.addEventListener('install', e => e.waitUntil((async () => {
+  const tmp = SHELL_CACHE + '-installing';
+  try {
+    const c = await caches.open(tmp);
+    await c.addAll(SHELL);
+    for (const u of ['./', 'index.html']) {
+      const page = await (await c.match(new URL(u, self.registration.scope).href))?.text();
+      if (!page || !THIS_VERSION.test(page)) throw new Error('網頁跟程式版本對不起來');
+    }
+    const shell = await caches.open(SHELL_CACHE);
+    for (const req of await c.keys()) await shell.put(req, await c.match(req));
+  } finally { await caches.delete(tmp); }
+  await self.skipWaiting();
+})()));
 // 舊版程式的快取要清掉，但裡面的圖資和氣象先搬到圖資快取：換版當下剛好沒訊號，離線圖資也還在
 self.addEventListener('activate', e => e.waitUntil((async () => {
   const data = await caches.open(DATA_CACHE);
@@ -69,7 +78,8 @@ const okGeo = (g, entry) => g?.type === 'FeatureCollection' && Array.isArray(g.f
   && g.features.every(f => okFeature(f, entry?.key === 'restricted' ? entry.v.effective : undefined));
 const sha256hex = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
 // 位元組摘要對不對（清單上沒寫、或這個環境算不了，就只看格式）
-const digestOK = async (bytes, v) => !v?.file_sha || !self.crypto?.subtle || await sha256hex(bytes) === v.file_sha;
+// 全零摘要：更新程式已經知道內容對不上，一律不收
+const digestOK = async (bytes, v) => !/^0+$/.test(v?.file_sha ?? 'x') && (!v?.file_sha || !self.crypto?.subtle || await sha256hex(bytes) === v.file_sha);
 const findIn = (st, name) => { for (const [key, s] of Object.entries(st?.sources ?? {})) { const v = (s?.versions ?? []).find(x => x.file === name); if (v) return { key, v }; } return null; };
 // 清單上這個檔是哪一版：兩份清單（最新、完整版）都看，用比較新的那份；
 // 位元組摘要只要任何一份有寫就要對（檔名帶內容碼，同一個檔名的內容本來就該一樣）
@@ -138,7 +148,7 @@ async function keep(cache, req, r, url, wx) {
   }
   // 網頁本身：引用的程式版本跟這一版離線快取不一樣（部署中途拿到舊網頁），就不存，離線時才不會拿舊網頁配新程式
   if (url.origin === location.origin && (url.pathname.endsWith('/') || url.pathname.endsWith('.html'))
-      && !(await body.text()).includes(`app.js?v=${V}`)) return r;
+      && !THIS_VERSION.test(await body.text())) return r;
   await cache.put(req, new Response(body, { status: 200, headers: h }));
   if (wx) {   // 看過的地點只留最近 20 個
     const old = (await cache.keys()).filter(k => new URL(k.url).hostname === WX_HOST);

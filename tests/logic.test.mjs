@@ -329,3 +329,13 @@ test('從零呎起算的紅區也是從地面起就禁飛；限航區生效日�
   assert.equal(goodFeature(f('SFC'), '2027-01-21'), false);
   assert.equal(goodFeature(f('SFC', { id: '  ' })), false);
 });
+
+test('同一天官方又更新、這次沒抓到：不能當準', () => {
+  const now = new Date('2026-12-26T13:00:00+08:00');
+  const src = { last_ok: '2026-12-26T12:17:00+08:00', error: '只拿到 1015 筆',
+    versions: [{ file: 'z.geojson', effective: '2026-12-26', edited: '2026-12-26T04:00:00+08:00' }],
+    announced: [{ effective: '2026-12-26', edited: '2026-12-26T11:00:00+08:00' }] };
+  assert.equal(freshness(src, now).level, 'bad');
+  src.announced[0].edited = '2026-12-26T04:00:00+08:00';
+  assert.equal(freshness(src, now).level, 'warn');
+});
