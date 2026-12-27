@@ -14,7 +14,8 @@ import build_site as b
 
 def geo(n):
     return {"type": "FeatureCollection", "features": [
-        {"type": "Feature", "properties": {"id": f"A{i}"}, "geometry": {"type": "Point", "coordinates": [121, 24]}} for i in range(n)]}
+        {"type": "Feature", "properties": {"id": f"A{i}"},
+         "geometry": {"type": "Polygon", "coordinates": [[[121, 24], [121.1, 24], [121.1, 24.1], [121, 24]]]}} for i in range(n)]}
 
 
 def ver(name, g, effective="2026-01-01"):
@@ -62,8 +63,13 @@ class Site(unittest.TestCase):
         (b.DATA / "status.json").write_text(json.dumps(self.status), encoding="utf-8")
 
     def test_first_run_starts_fresh(self):
-        b.restore("https://x.github.io/r", self.site({}))
+        b.restore("https://x.github.io/r", self.site({}), first=True)
         self.assertFalse(b.DATA.exists())
+
+    def test_missing_site_after_first_publish_stops(self):
+        # 發布過了卻抓不到 status.json（網站暫時壞掉）：不能當成第一次、從頭抓
+        with self.assertRaises(urllib.error.HTTPError):
+            b.restore("https://x.github.io/r", self.site({}))
 
     def test_restore_then_build(self):
         b.restore("https://x.github.io/r/", self.site(self.files()))
@@ -101,6 +107,54 @@ class Site(unittest.TestCase):
         with self.assertRaises(SystemExit):
             b.build("2026-06-01")
         self.assertFalse(b.OUT.exists())
+
+    def test_same_count_but_changed_content_is_refused(self):
+        self.save()
+        g = geo(3); g["features"][0]["geometry"]["coordinates"][0][1] = [121.2, 24]   # 筆數一樣、範圍被改
+        (b.DATA / "空拍機紅黃區_ab.geojson").write_text(json.dumps(g), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01")
+
+    def test_versions_must_carry_count_sha_and_date(self):
+        del self.status["sources"]["zones"]["versions"][0]["sha"]
+        self.save()
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01")
+
+    def test_points_are_not_airspace(self):
+        g = geo(3); g["features"][1]["geometry"] = {"type": "Point", "coordinates": [121, 24]}
+        self.geo["空拍機紅黃區_ab.geojson"] = g
+        self.status["sources"]["zones"]["versions"][0] = ver("空拍機紅黃區_ab.geojson", g)
+        self.save()
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01")
+
+    def test_only_restricted_missing(self):
+        self.save()
+        for n in ("限航區_1.geojson", "限航區_2.geojson"):
+            (b.DATA / n).unlink()
+        with self.assertRaises(SystemExit) as e:
+            b.build("2026-06-01")
+        self.assertIn("restricted", str(e.exception))
+
+    def test_announced_version_in_effect_must_be_present(self):
+        # 官方 2026-03-01 的新版已經生效，手上只有 1 月那版：手機會判「不能當準」，所以也不發布
+        self.status["sources"]["restricted"]["announced"] = [{"effective": "2026-01-01"}, {"effective": "2026-03-01"}]
+        self.save()
+        with self.assertRaises(SystemExit) as e:
+            b.build("2026-06-01")
+        self.assertIn("2026-03-01", str(e.exception))
+
+    def test_ci_requires_a_fresh_update_run(self):
+        now = b.dt.datetime(2026, 6, 1, 12, tzinfo=b.TW)
+        for src in self.status["sources"].values():
+            src["last_try"] = "2026-06-01T11:30:00+08:00"
+        self.save()
+        b.build("2026-06-01", ci=True, now=now)
+        self.status["sources"]["zones"]["last_try"] = "2026-05-31T11:30:00+08:00"   # 更新程式這次沒跑到
+        self.save()
+        with self.assertRaises(SystemExit):
+            b.build("2026-06-01", ci=True, now=now)
 
     def test_broken_future_version_is_dropped(self):
         self.save()

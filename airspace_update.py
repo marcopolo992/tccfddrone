@@ -129,7 +129,8 @@ def _shapes(area, text):
     for m in _TOK.finditer(text):
         g = m.groups()
         if g[0]:
-            out.append([_dest(_dms(g[2], g[3]), i * 3, float(g[0]) * _UNIT[g[1]]) for i in range(121)])
+            # 每 1 度取一點：半徑 30 浬的圓，折線最多內縮約 2 公尺（3 度時會到 9 公尺以上，邊界附近可能漏判）
+            out.append([_dest(_dms(g[2], g[3]), i, float(g[0]) * _UNIT[g[1]]) for i in range(361)])
         elif g[4]:
             if not cur:
                 raise DataProblem(f"{area} 的弧線沒有起點")
@@ -140,7 +141,7 @@ def _shapes(area, text):
                 cw, r, c = arc
                 a, z = _bearing(c, cur[-1]), _bearing(c, p)
                 sweep = (z - a) % 360 if cw else -((a - z) % 360)
-                n = max(2, int(abs(sweep) / 3))
+                n = max(2, math.ceil(abs(sweep)))
                 cur += [_dest(c, a + sweep * i / n, r) for i in range(1, n)]
                 arc = None
             cur.append(p)
@@ -244,10 +245,28 @@ def _outline(geom, name):
                 raise DataProblem(f"{name} 的範圍沒有閉合")
             if not all(110 < x < 125 and 9 < y < 28 for x, y in ring):
                 raise DataProblem(f"{name} 的座標跑到臺灣附近以外")
-        out.append(rings)
+        outer, holes = rings[0], [r for r in rings[1:] if not _flat(r)]   # 縮成線或點的洞直接拿掉（範圍只會變大）
+        if _flat(outer):
+            outer = _dot(outer)   # 很小的範圍取整數後縮成一點：改成約 20 公尺見方的小方塊，不要整塊消失
+        out.append([outer, *holes])
     if not out:
         raise DataProblem(f"{name} 沒有範圍")
     return {"type": "MultiPolygon", "coordinates": out}
+
+
+def _flat(ring):
+    """少於三個不同的點、或面積幾乎是零（縮成一條線）"""
+    if len({tuple(c) for c in ring}) < 3:
+        return True
+    area = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(ring, ring[1:]))
+    return abs(area) < 1e-10
+
+
+def _dot(ring, d=0.0001):
+    xs, ys = [c[0] for c in ring], [c[1] for c in ring]
+    x, y = round((min(xs) + max(xs)) / 2, 5), round((min(ys) + max(ys)) / 2, 5)
+    return [[round(x - d, 5), round(y - d, 5)], [round(x + d, 5), round(y - d, 5)], [round(x + d, 5), round(y + d, 5)],
+            [round(x - d, 5), round(y + d, 5)], [round(x - d, 5), round(y - d, 5)]]
 
 
 def zone(f):
@@ -319,23 +338,34 @@ def compare(old, new):
     return out
 
 
-def guard(old, new, strict=False):
+def _area(f):
+    return re.sub(r"-\d+$", "", f["properties"]["id"])   # RCR7-1、RCR7-2 都算 RCR7
+
+
+def guard(old, new, strict=False, effective=None):
     """突然少掉兩成以上，多半是網頁改版而不是真的解禁，先不採用。
-    strict（限航區）：少掉任何一塊都不採用，除非已經人工確認過、寫進 CONFIRMED_GONE。"""
+    strict（限航區）：任何一個代號不見、或分成幾塊的少了一塊，都不採用，
+    除非已經人工確認過、寫進 CONFIRMED_GONE（只對寫明的那個生效日有效）。"""
     n, o = len(new["features"]), len(old["features"])
     if n < o * 0.8:
         raise DataProblem(f"區域數量從 {o} 掉到 {n}，需要人工確認")
     if strict:
-        area = lambda f: re.sub(r"-\d+$", "", f["properties"]["id"])   # RCR7-1、RCR7-2 都算 RCR7
-        gone = {area(f) for f in old["features"]} - {area(f) for f in new["features"]} - CONFIRMED_GONE
-        if gone:
-            raise DataProblem(f"新版少了 {'、'.join(sorted(gone))}，先沿用舊版；確定官方取消了，要把代號加進 CONFIRMED_GONE")
+        before, after = {}, {}
+        for f in old["features"]:
+            before[_area(f)] = before.get(_area(f), 0) + 1
+        for f in new["features"]:
+            after[_area(f)] = after.get(_area(f), 0) + 1
+        lost = sorted(a for a, k in before.items() if after.get(a, 0) < k and CONFIRMED_GONE.get(a) != effective)
+        if lost:
+            raise DataProblem(f"新版少了 {'、'.join(lost)}（整塊不見或少了其中一片），先不採用；"
+                              f"確定官方取消了，要把代號和生效日加進 CONFIRMED_GONE")
 
 
-# 限航區：飛航指南平常有 30 塊左右，一下子少很多多半是網頁改版、沒讀完整
+# 限航區：飛航指南平常有 29 個代號左右，一下子少很多多半是網頁改版、沒讀完整（算代號，不算片數）
 MIN_RESTRICTED = 25
-# 人工確認過、官方真的取消的限航區代號（例如 {"RCR99"}）；沒寫在這裡的，少掉就不採用新版
-CONFIRMED_GONE = set()
+# 人工確認過、官方真的取消的限航區：{"代號": "取消的那一版生效日"}，例如 {"RCR99": "2027-03-18"}
+# 只對寫明的那一版有效；之後的版本又不見，還是會擋下來
+CONFIRMED_GONE = {}
 
 
 def _write(path, obj):
@@ -366,7 +396,7 @@ def _store(folder, versions, geo, meta, strict=False):
     base = _load(folder / older[-1]["file"]) if older else None
     for ref in (base, _load(folder / same["file"]) if same else None):
         if ref:
-            guard(ref, geo, strict)
+            guard(ref, geo, strict, meta["effective"])
     _write(folder / meta["file"], geo)
     entry = {**meta, "count": len(geo["features"]), "sha": _digest(geo),
              "changes": compare(base, geo) if base else None}
@@ -385,16 +415,23 @@ def update_restricted(folder, src, today, get):
         try:
             url = link(i)
             geo = parse_enr51(page.result().decode("utf-8"), i)
-            if len(geo["features"]) < MIN_RESTRICTED:
-                raise DataProblem(f"只讀到 {len(geo['features'])} 塊限航區，平常有 30 塊左右，先不採用")
+            if len({_area(f) for f in geo["features"]}) < MIN_RESTRICTED:
+                raise DataProblem(f"只讀到 {len({_area(f) for f in geo['features']})} 個限航區代號，平常有 29 個左右，先不採用")
             versions = _store(folder, versions, geo, {
-                "file": f"限航區_飛航指南_{i['effective']}生效.geojson",
+                # 檔名帶內容碼：官方同一天發修正版時網址會變，手機不會拿到舊快取
+                "file": f"限航區_飛航指南_{i['effective']}生效_{_digest(geo)}.geojson",
                 "effective": i["effective"], "published": i["published"], "amdt": i["amdt"], "url": url}, strict=True)
         except Exception as e:
             problems.append(f"{i['amdt']}：{_why(e)}")
+            # 還沒生效的下一版這次沒通過檢查：之前先抓好的那份也不能用了（可能少了目前版才加的範圍）
+            # 拿掉之後，到生效日畫面會寫「新版已經生效但還沒更新到」，不會默默換上有問題的版本
+            if i["effective"] > today:
+                versions = [v for v in versions if v["effective"] != i["effective"]]
     # 保留：目前這版、之後的版本，加上一個舊版可回退
+    # 之後的版本要還在官方公告裡；被撤回或延期的不能到日子就自動換上
+    listed = {i["effective"] for i in issues}
     now = [v for v in versions if v["effective"] <= today]
-    src["versions"] = now[-2:] + [v for v in versions if v["effective"] > today]
+    src["versions"] = now[-2:] + [v for v in versions if v["effective"] > today and v["effective"] in listed]
     if problems:
         raise DataProblem("；".join(problems))
 
@@ -406,9 +443,11 @@ def _ask(get, layer, **q):
     return data
 
 
-def _layer(get, layer, pool):
+def _layer(get, layer, pool, may_be_empty=False):
     """整層抓完，筆數一定要跟官方說的一樣。"""
     n = _ask(get, layer, returnCountOnly="true", f="json")["count"]
+    if n == 0 and may_be_empty:
+        return []
     pages = [pool.submit(_ask, get, layer, outFields="*", f="geojson", orderByFields="objectid", geometryPrecision=6,
                          maxAllowableOffset=0.00001, resultOffset=o, resultRecordCount=PAGE) for o in range(0, n, PAGE)]
     rows = [f for p in pages for f in p.result()["features"]]
@@ -419,17 +458,20 @@ def _layer(get, layer, pool):
 
 def update_zones(folder, src, today, get):
     with ThreadPoolExecutor(3) as pool:   # 一次最多三個連線，不要給民航局添麻煩
-        main, extra, ports, parks = (_layer(get, x, pool) for x in (
-            "UAV_fs/FeatureServer/3", "Temporary_Area/FeatureServer/19",
-            "Commercial_Port_fs/FeatureServer/4", "National_Park_fs/FeatureServer/0"))
+        main, ports, parks = (_layer(get, x, pool) for x in (
+            "UAV_fs/FeatureServer/3", "Commercial_Port_fs/FeatureServer/4", "National_Park_fs/FeatureServer/0"))
+        extra = _layer(get, "Temporary_Area/FeatureServer/19", pool, may_be_empty=True)   # 臨時空域沒有活動時可能是空的
         stat = _ask(get, "NFZ/FeatureServer/0", f="json", outStatistics=json.dumps([
             {"statisticType": "max", "onStatisticField": "last_edited_date", "outStatisticFieldName": "d"}]))
     day = dt.datetime.fromtimestamp(stat["features"][0]["attributes"]["d"] / 1000, TW).date().isoformat()
     if day > today:
         raise DataProblem(f"民航局圖台的更新日期 {day} 比今天還晚")
-    # 「臨時空域」平常都已經併在紅黃區裡，沒併到的才補
-    known = {f["properties"]["空域名稱"] for f in main}
-    main += [f for f in extra if f["properties"]["空域名稱"] not in known]
+    # 「臨時空域」平常都已經併在紅黃區裡，沒併到的才補。名稱和範圍都一樣才算重複：
+    # 同一場活動分好幾塊時名稱相同，只比名稱會把第二塊丟掉
+    shape = lambda f: (f["properties"]["空域名稱"].strip(),
+                       tuple(float(v) for poly in _outline(f["geometry"], "")["coordinates"] for r in poly for c in r for v in c))
+    known = {shape(f) for f in main}
+    main += [f for f in extra if shape(f) not in known]
     geo = merge([z for z in map(zone, main) if z] + [port(f) for f in ports] + [park(f) for f in parks])
     for kind, least in (("airport", 10), ("airport200", 10), ("county", 1000), ("port", 1), ("park", 1)):
         if sum(f["properties"]["kind"] == kind for f in geo["features"]) < least:

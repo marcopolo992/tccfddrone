@@ -1,7 +1,7 @@
 // node --test tests/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, between, blocks, daylight, freshness, judge, judgeWeather, overall, parseCoords, placeRows, searchText, searchURL, sunTimes, tidyWeather, twDate, weatherURL } from '../web/logic.js';
+import { activeVersion, between, blocks, daylight, freshness, headline, judge, judgeWeather, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sunTimes, tidyWeather, twDate, weatherURL } from '../web/logic.js';
 
 const at = s => new Date(s + '+08:00');
 const src = (o = {}) => ({
@@ -218,4 +218,57 @@ test('檢查時間看不懂或在未來', () => {
   assert.equal(lv({ last_ok: 'x' }, '2026-12-25T10:00:00').level, 'bad');
   assert.equal(lv({ last_ok: '2026-12-28T10:00:00+08:00' }, '2026-12-25T10:00:00').level, 'warn');
   assert.equal(lv({ last_ok: '2026-12-25T10:30:00+08:00' }, '2026-12-25T10:00:00').level, 'ok');   // 差一點點是時鐘誤差
+});
+
+test('貼座標：方位字首、度分秒、中文', () => {
+  for (const t of ['N24.137 E121.276', 'E121.276 N24.137', '北緯24.137 東經121.276', 'N 24.137°, E 121.276°', '２４．１３７，１２１．２７６'])
+    assert.deepEqual(parseCoords(t), { lat: 24.137, lng: 121.276 }, t);
+  const d = parseCoords(`24°08'13.2"N 121°16'33.6"E`);
+  assert.deepEqual(d, { lat: 24.137, lng: 121.276 });
+  assert.deepEqual(parseCoords('24度08分13.2秒 北緯, 121度16分33.6秒 東經'), { lat: 24.137, lng: 121.276 });
+  assert.deepEqual(parseCoords('北緯24度08分13.2秒 東經121度16分33.6秒'), { lat: 24.137, lng: 121.276 });
+  assert.equal(parseCoords('N121.276 E24.137'), null);              // 方位寫反：不自己對調
+  for (const t of ['35.6, 139.7', 'N24.12345', '24.1 121.2 3']) {
+    assert.equal(parseCoords(t), null, t);
+    assert.equal(looksLikeCoords(t), t !== 'N24.12345', t);
+  }
+  for (const t of ['武嶺', '信義路五段7號', '中山路 24 121 號', '7-11 新店']) assert.equal(looksLikeCoords(t), false, t);
+});
+
+test('氣象：缺一小時、重複、正在打雷、沒有降雨機率', () => {
+  const drop = (i) => { const w = wx(); w.hours = w.hours.filter((_, k) => k !== i); return judgeWeather(w, 12, T0); };
+  assert.equal(drop(2).known, false);                                  // 少了 11:00 那列
+  const dup = wx(); dup.hours.splice(2, 1, { ...dup.hours[1] });       // 10:00 出現兩次、11:00 不見
+  assert.equal(judgeWeather(dup, 12, T0).known, false);
+  assert.equal(jw().known, true);
+  const storm = jw({}, { now: { t: T0 / 1000 - 600, gust: 3, wind10: 2, code: 95, rain: 4 } });
+  assert.deepEqual([storm.thunder, storm.rain], [true, 4]);            // 現在就在打雷下雨
+  const noPop = wx(); noPop.hours.forEach(r => delete r.pop);
+  assert.equal(judgeWeather(noPop, 12, T0).pop, null);
+});
+
+test('判斷卡標題：先講最要緊的', () => {
+  const v = (o = {}) => ({ light: 'yellow', hits: [], edge: [], near: [], soon: [], stale: false, ...o });
+  const w = (o = {}) => ({ wind: 'ok', known: true, thunder: false, rain: 0, pop: 0, vis: null, ...o });
+  const sun = { level: 'ok' };
+  assert.equal(headline({ v: v(), w: w(), sun }).tag, 'check');
+  const storm = headline({ v: v(), w: w({ thunder: true }), sun });
+  assert.deepEqual([storm.tag, storm.heading], ['limits', '兩小時內可能有雷雨，先確認天候']);   // 不會被「沒碰到」蓋過去
+  assert.equal(headline({ v: v(), w: w(), sun, ready: false }).tag, 'data');
+  assert.equal(headline({ v: v({ stale: true }), w: w(), sun }).tag, 'data');
+  assert.equal(headline({ v: v({ light: 'red' }), w: w(), sun }).tag, 'stop');
+  assert.equal(headline({ v: v(), w: w({ wind: 'red' }), sun }).light, 'red');
+  assert.equal(headline({ v: v(), w: w({ known: false, why: 'gap' }), sun }).tag, 'data');
+  // 旁邊只有國家公園：不說「旁邊就是管制範圍」
+  assert.equal(headline({ v: v({ near: [{ f: { properties: { kind: 'park' } }, d: 100 }] }), w: w(), sun }).tag, 'check');
+});
+
+test('作業範圍設成只看起飛點，邊界誤差照樣算', () => {
+  const sq = { type: 'Polygon', coordinates: [[[121, 24], [121.1, 24], [121.1, 24.1], [121, 24.1], [121, 24]]] };
+  const red = { properties: { kind: 'county', lower: 'SFC', color: 'red' }, geometry: sq };
+  const m = d => d / (111320 * Math.cos(24.05 * Math.PI / 180));
+  const r = judge([121.1 + m(5), 24.05], [red], ['ok'], 0, '2026-12-25', 0);
+  assert.deepEqual([r.light, r.near.length], ['red', 0]);
+  const far = judge([121.1 + m(1500), 24.05], [red], ['ok'], 0, '2026-12-25', 2000);
+  assert.deepEqual([far.light, far.near.length], ['yellow', 1]);     // 2 公里作業範圍內有禁飛區：列出來，燈號不變
 });

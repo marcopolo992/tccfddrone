@@ -19,7 +19,7 @@ export function freshness(src, now = new Date(), { warn = CHECK_WARN_DAYS, bad =
   if (missed) return { level: 'bad', active, text: `${missed.effective} 的新版已經生效，但還沒更新到` };
   const days = src.last_ok ? (now - new Date(src.last_ok)) / DAY : Infinity;
   if (Number.isNaN(days)) return { level: 'bad', active, text: '看不懂上次檢查的時間' };
-  if (days < -1) return { level: 'warn', active, text: '上次檢查的時間比現在還晚，手機時間可能不對' };
+  if (days < -2 / 24) return { level: 'warn', active, text: '上次檢查的時間比現在還晚，手機時間可能不對' };
   if (days > bad) return { level: 'bad', active, text: `超過 ${bad} 天沒有成功檢查，可能已經過期` };
   if (days > warn) return { level: 'warn', active, text: `已經 ${Math.floor(days)} 天沒有成功檢查` };
   if (src.error) return { level: 'warn', active, text: '最近一次檢查沒成功，先用手上這版' };
@@ -74,12 +74,32 @@ const farFrom = ([x, y], g, m) => {
 // 兩點距離（公尺）
 export const between = (a, b) => Math.hypot((a.lng - b.lng) * 111320 * Math.cos(rad(a.lat)), (a.lat - b.lat) * 110574);
 
-// 使用者貼上的座標：24.13, 121.27 或 121.27 24.13 都認得；不是座標就回傳 null
+// 使用者貼上的座標：24.13, 121.27、121.27 24.13、N24.13 E121.27、24°07'48"N 121°16'12"E、北緯24.13 東經121.27 都認得
+// 不是座標、或不在臺灣附近就回傳 null
+const COORD = /([NSEW])?\s*(\d{1,3}(?:\.\d+)?)(?:\s*°\s*(\d{1,2}(?:\.\d+)?)(?:\s*'\s*(\d{1,2}(?:\.\d+)?)\s*"?)?)?\s*°?\s*([NSEW])?/gi;
+const tidyCoords = text => text.normalize('NFKC').trim()
+  .replace(/北緯/g, 'N').replace(/南緯/g, 'S').replace(/東經/g, 'E').replace(/西經/g, 'W')
+  .replace(/[度]/g, '°').replace(/[′’分]/g, "'").replace(/[″”秒]|''/g, '"');
 export function parseCoords(text) {
-  const m = text.trim().match(/^\(?\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*[NE]?\s*[,，、\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*[NE]?\s*\)?$/i);
-  if (!m) return null;
-  const [a, b] = [+m[1], +m[2]], ok = (lat, lng) => lat >= 10 && lat <= 27 && lng >= 114 && lng <= 123;
-  return ok(a, b) ? { lat: a, lng: b } : ok(b, a) ? { lat: b, lng: a } : null;
+  const t = tidyCoords(text), parts = [...t.matchAll(COORD)];
+  if (parts.length !== 2 || t.replace(COORD, '').replace(/[\s,、()]/g, '')) return null;
+  const val = ([, pre, d, m, sec, post]) => {
+    const h = (pre || post || '').toUpperCase(), v = +d + (+m || 0) / 60 + (+sec || 0) / 3600;
+    return { v: h === 'S' || h === 'W' ? -v : v, h: h === 'N' || h === 'S' ? 'lat' : h ? 'lng' : null };
+  };
+  let [a, b] = parts.map(val);
+  if (a.h === 'lng' || b.h === 'lat') [a, b] = [b, a];
+  if ((a.h && a.h !== 'lat') || (b.h && b.h !== 'lng')) return null;
+  const ok = (lat, lng) => lat >= 10 && lat <= 27 && lng >= 114 && lng <= 123;
+  const r = v => Math.round(v * 1e6) / 1e6;
+  if (ok(a.v, b.v)) return { lat: r(a.v), lng: r(b.v) };
+  return !a.h && !b.h && ok(b.v, a.v) ? { lat: r(b.v), lng: r(a.v) } : null;
+}
+
+// 看起來像座標（只有數字、方位、度分秒符號），就算看不懂也不要拿去外部地名搜尋
+export function looksLikeCoords(text) {
+  const t = tidyCoords(text);
+  return /^[\s\d.,、()°'"NSEW-]+$/i.test(t) && (t.match(/\d+(?:\.\d+)?/g) ?? []).length >= 2;
 }
 
 // 要塞堡壘：第二區外緣最遠是 600 + 4000 公尺（要塞堡壘地帶法第 3 條）
@@ -95,18 +115,20 @@ export const EDGE_MIN_M = 10;
 // 還沒開始的短期活動（跨年、升旗）放在 soon，不算在 hits
 // edge：人不在範圍裡，但定位誤差碰得到；碰到紅區一樣亮紅燈
 // freshLevels 是空的（圖資還沒讀完）也當成不能當準
-export function judge(pt, features, freshLevels, accuracy = 0, today = twDate()) {
-  const hits = [], near = [], soon = [];
+// reach：作業範圍，起飛點附近多遠內的要列在 near（只是提醒，不影響燈號）
+export function judge(pt, features, freshLevels, accuracy = 0, today = twDate(), reach = NEAR_M) {
+  const hits = [], near = [], soon = [], close = [], edgeM = Math.max(accuracy, EDGE_MIN_M);
   for (const f of features) {
-    if (farFrom(pt, f.geometry, NEAR_M + accuracy + 50)) continue;
+    if (farFrom(pt, f.geometry, Math.max(reach + accuracy, edgeM) + 50)) continue;
     if (inside(pt, f.geometry)) (f.properties.start > today ? soon : hits).push(f);
-    else {
+    else if (!(f.properties.start > today)) {   // 還沒開始的活動不算「旁邊」，等到日子再說
       const d = edgeDistance(pt, f.geometry);
-      if (d <= NEAR_M + accuracy) near.push({ f, d });
+      if (d <= edgeM) close.push({ f, d });
+      if (d <= reach + accuracy) near.push({ f, d });
     }
   }
   near.sort((a, b) => a.d - b.d);
-  const edge = near.filter(n => n.d <= Math.max(accuracy, EDGE_MIN_M) && !(n.f.properties.start > today)).map(n => n.f);
+  const edge = close.sort((a, b) => a.d - b.d).map(n => n.f);
   const stale = !freshLevels.length || freshLevels.includes('bad');
   const red = hits.some(blocks) || edge.some(blocks);
   return { light: red ? 'red' : 'yellow', hits: hits.sort((a, b) => blocks(b) - blocks(a)), edge: edge.sort((a, b) => blocks(b) - blocks(a)), near, soon, stale };
@@ -158,21 +180,56 @@ export function judgeWeather(wx, limit, now = new Date()) {
   const later = wx.hours.filter(r => r.t > s && !inSoon(r) && r.t <= s + LATER_H * 3600);
   const recent = wx.now && Math.abs(s - wx.now.t) < 3600 ? [wx.now] : [];
   const peak = [...recent, ...soon].map(worstWind).reduce((a, b) => b.v > a.v ? b : a, { at: null, v: -1 });
-  const full = soon.length >= LOOK_AHEAD_H && soon.every(r => [r.gust, r.wind80, r.wind120].every(Number.isFinite));
+  // 接下來每一個整點都要剛好有一列、數字齊全；缺一小時或重複都當成資料不完整
+  const want = [];
+  for (let t = Math.floor(s / 3600) * 3600 + 3600; inSoon({ t }); t += 3600) want.push(t);
+  const full = soon.length === want.length && want.every(t => soon.filter(r => r.t === t).length === 1)
+    && soon.every(r => [r.gust, r.wind80, r.wind120].every(Number.isFinite));
   const wind = peak.v < 0 ? 'ok' : windLevel(peak.v, limit);
   const why = !full ? 'gap' : age > WX_BAD_MIN || age < -10 ? 'old' : null;
   const sum = (k, f) => soon.reduce((a, r) => f(a, Number.isFinite(r[k]) ? r[k] : 0), 0);
+  const pops = soon.map(r => r.pop).filter(Number.isFinite);
   const vis = Math.min(...soon.map(r => r.vis ?? Infinity));
   const order = { ok: 0, yellow: 1, red: 2 };
   return {
     level: wind === 'red' ? 'red' : why || age > WX_WARN_MIN ? 'yellow' : wind,
     known: !why, why, wind, peak, age,
-    rain: sum('rain', (a, b) => a + b), pop: sum('pop', Math.max), thunder: soon.some(r => r.code >= 95),
+    // 現在正在下的雨、正在打的雷也算（預報從下一個整點才開始）；降雨機率沒資料就是 null，不當成 0%
+    rain: sum('rain', (a, b) => a + b) + (Number.isFinite(recent[0]?.rain) ? recent[0].rain : 0),
+    pop: pops.length ? Math.max(...pops) : null, thunder: [...recent, ...soon].some(r => r.code >= 95),
     vis: Number.isFinite(vis) ? vis : null,
     // 之後第一個比現在更糟的時段
     later: later.map(r => ({ t: r.t, ...worstWind(r) })).map(r => ({ ...r, level: windLevel(r.v, limit) }))
       .find(r => order[r.level] > order[wind]) ?? null,
   };
+}
+
+// 判斷卡最上面的狀態和標題：先講最要緊的那一件事
+// tag：stop = 暫勿起飛、data = 資料不足、limits = 有限制要先確認、check = 沒發現限制但還要人工確認
+export const TAGS = { stop: '⛔ 暫勿起飛', data: '⚠️ 資料不足，先別起飛', limits: '⚠️ 有限制，先確認再飛', check: '⚠️ 初步檢查完成，還要人工確認' };
+export function headline({ v, w, sun, ready = true, warned = false, fort = false }) {
+  const near = v.near.some(n => n.f.properties.kind !== 'park');
+  const AIP = ['prohibited', 'restricted', 'danger'];
+  const pick = (tag, heading) => ({ tag, heading, light: tag === 'stop' ? 'red' : 'yellow' });
+  if (v.light === 'red') return pick('stop', v.hits.some(blocks) ? '這裡不能直接飛' : '你在禁飛範圍的邊界上，當成在裡面');
+  if (sun.level === 'red') return pick('stop', '現在天黑，不能飛');
+  if (w.wind === 'red') return pick('stop', '風太大，現在別飛');
+  if (!ready) return pick('data', '空域圖資讀取中，先別起飛');
+  if (v.stale) return pick('data', '圖資不能當準，先別靠這個結果');
+  if (w.thunder) return pick('limits', '兩小時內可能有雷雨，先確認天候');
+  if (v.edge.length) return pick('limits', '你在管制範圍的邊界上');
+  if (v.hits.length) return pick('limits', v.hits.some(f => f.properties.kind === 'airport200' || (AIP.includes(f.properties.kind) && !blocks(f))) ? '這裡有高度限制'
+    : v.hits.some(f => f.properties.kind !== 'park') ? '這裡有條件限制，先照規定申請' : '在國家公園裡，要另外申請');
+  if (w.vis != null && w.vis < 1000) return pick('limits', '能見度差，要一直看得到飛機才能飛');
+  if (near) return pick('limits', '旁邊就是管制範圍，別飛過去');
+  if (v.soon.length) return pick('limits', '這裡之後會禁飛，注意日期');
+  if (warned) return pick('data', '圖資最近沒更新成功，要對官方圖台');
+  if (!w.known) return pick('data', w.why === 'none' ? '氣象還沒讀到' : '氣象資料不完整');
+  if (w.wind === 'yellow') return pick('limits', '風偏大，要小心');
+  if (w.rain >= 0.1 || w.pop >= 50) return pick('limits', '可能下雨，機器不能淋雨就先別飛');
+  if (sun.level === 'yellow') return pick('limits', '快日落了，要在日落前降落');
+  if (fort) return pick('limits', '附近有要塞堡壘，拍攝前先確認');
+  return pick('check', '起飛點沒碰到已知的管制範圍');
 }
 
 // 三種結果合在一起取最嚴的；這裡永遠不會給綠燈

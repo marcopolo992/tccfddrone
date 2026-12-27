@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, judge, judgeWeather, LATER_H, overall, parseCoords, placeRows, searchText, searchURL, tidyWeather, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
+import { between, blocks, daylight, FORT_M, freshness, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -22,12 +22,29 @@ async function getJSON(url) {
 }
 
 // ---- 讀圖資 ----
+// 每次重讀都拿一個號碼；慢的舊請求晚回來，不能蓋掉新的結果
+let loadRound = 0;
 async function load() {
-  let offline = false;
-  try { [status, offline] = await getJSON('data/status.json'); reloadNote = ''; }
-  catch { reloadNote = status ? '剛剛重讀圖資沒成功，先用之前讀到的版本（日期見下方）。' : '讀不到圖資。第一次使用要先連上網路。'; }
-  await apply(offline);
+  const mine = ++loadRound;
+  let st = status, offline = false, note = '';
+  try { [st, offline] = await getJSON('data/status.json'); }
+  catch { note = status ? '剛剛重讀圖資沒成功，先用之前讀到的版本（日期見下方）。' : '讀不到圖資。第一次使用要先連上網路。'; }
+  if (mine !== loadRound) return;
+  reloadNote = note;
+  if (await apply(st, offline, mine) || !st || mine !== loadRound) return;
+  // 新版清單拿到了、圖資檔卻沒下載完（例如下載到一半進山區）：改用這台裝置上次完整下載的那一版
+  try {
+    const [prev] = await getJSON('data/status.json?complete=1');
+    if (mine !== loadRound) return;
+    if (prev?.sources && JSON.stringify(prev) !== JSON.stringify(st)) {
+      reloadNote = '新版圖資還沒下載完整，先用這台裝置上次完整下載的版本（日期見下方）。';
+      await apply(prev, true, mine);
+    }
+  } catch { /* 沒有完整的舊版可用，畫面已經寫「圖資不能當準」 */ }
 }
+
+// 這台裝置存好離線圖資了沒（給畫面顯示）
+let offlineReady = false;
 
 // 國家公園和要塞堡壘很少變動，跟著程式一起放，不用每天檢查
 let parks = null, forts = null;
@@ -36,13 +53,12 @@ async function loadFixed() {
   parks ??= (await one('parks.geojson'))?.features ?? null; forts ??= await one('forts.json');
 }
 
-let round = 0;
-async function apply(offline) {
-  // 可能同時有兩次重讀，先各自算好，只讓最後一次上畫面
-  const mine = ++round, fresh = {}, features = [];
+// 先在旁邊把新的一份完整算好，確定是最新一次重讀才一次換上畫面
+async function apply(st, offline, mine) {
+  const fresh = {}, features = [];
   await loadFixed();
   for (const key of Object.keys(LABEL)) {
-    const src = status?.sources?.[key];
+    const src = st?.sources?.[key];
     fresh[key] = freshness(src, undefined, LIMITS[key]);
     // 連還沒生效的下一版也先抓，手機離線時到了生效日照樣能換版
     const files = (src?.versions ?? []).filter(v => v.effective >= (fresh[key].active?.effective ?? ''));
@@ -50,7 +66,8 @@ async function apply(offline) {
       try {
         const [geo] = await getJSON('data/' + encodeURIComponent(v.file));
         // 筆數要跟清單上寫的一樣，少了就是檔案壞掉或沒下載完整
-        if (!Array.isArray(geo?.features) || !geo.features.length || (v.count != null && geo.features.length !== v.count)) throw new Error('不完整');
+        if (!Array.isArray(geo?.features) || !geo.features.length || (v.count != null && geo.features.length !== v.count)
+          || !geo.features.every(f => f?.properties && /^(Multi)?Polygon$/.test(f.geometry?.type))) throw new Error('不完整');
         if (v === fresh[key].active) features.push(...geo.features);
       } catch {
         if (v === fresh[key].active) fresh[key] = { level: 'bad', active: null, text: '圖資檔讀不到或不完整' };
@@ -59,9 +76,14 @@ async function apply(offline) {
   }
   // 民航局圖台的國家公園讀不到時，改用跟程式一起放的範圍檔
   if (!features.some(f => f.properties.kind === 'park')) features.push(...parks ?? []);
-  if (mine !== round) return;
-  today = twDate(); state = { fresh, features, ready: true };
+  if (mine !== loadRound) return false;
+  status = st; today = twDate(); state = { fresh, features, ready: true };
+  // 兩種圖資都完整讀到了，才告訴離線快取「這一版可以留著當備援、更舊的可以清」
+  const complete = Object.values(fresh).every(f => f.active);
+  const sw = navigator.serviceWorker?.controller;
+  if (complete && sw && status) { sw.postMessage({ type: 'complete', status }); offlineReady = true; }
   renderDates(offline); renderZones(); renderVerdict();
+  return complete;
 }
 
 // ---- 圖資日期 ----
@@ -74,8 +96,12 @@ function renderDates(offline) {
   $('stamp').replaceChildren(...[{ ok: '圖資日期', warn: '圖資要注意', bad: '圖資不能當準' }[worst], `禁飛區 ${z ?? '沒有'}`, `限航區 ${r ?? '沒有'}`].map(t => el('span', t)));
   // 線上版由 GitHub 定時更新，沒有「立即檢查」
   $('refresh').hidden = !status || status.manual === false;
+  // 資料狀態集中寫在判斷卡上面，不用滑到最下面才知道現在用的是哪份資料
+  const note = reloadNote || (offline ? '現在離線，用的是這台裝置裡存的圖資。' : worst === 'bad' ? '圖資不能當準，原因寫在最下面「圖資日期」。' : worst === 'warn' ? '圖資要注意，原因寫在最下面「圖資日期」。' : '');
+  $('datanote').hidden = !note; $('datanote').firstChild.textContent = note;
   if (reloadNote) $('sync').textContent = reloadNote;
-  else if (status) $('sync').textContent = offline ? '現在離線，用的是這台裝置裡存的圖資。' : status.schedule ?? '每天自動檢查一次，有新版會自己換上。';
+  else if (status) $('sync').textContent = (offline ? '現在離線，用的是這台裝置裡存的圖資。' : status.schedule ?? '每天自動檢查一次，有新版會自己換上。')
+    + (offlineReady && !offline ? '這台裝置已經存好離線用的圖資，沒訊號也能看。' : '');
 
   $('sources').replaceChildren(...Object.keys(LABEL).map(key => {
     const src = status?.sources?.[key] ?? {}, f = fresh[key], box = el('div', '', { className: 'src' });
@@ -119,14 +145,17 @@ function notes(p) {
   if (span(p)) rows.push(el('p', `有效期間：${span(p)}`));
   if (p.agency) rows.push(el('p', `主管機關：${p.agency}`));
   if (p.consult && p.consult !== p.agency) rows.push(el('p', `會商機關：${p.consult}`));
-  if (p.phones?.length) {
-    const t = el('p', '電話：');
-    p.phones.forEach((n, i) => t.append(i ? '、' : '', el('a', n, { href: 'tel:' + n.replace(/[^\d#]/g, '').replace('#', ',') })));
-    rows.push(t);
-  }
   if (!rows.length) return null;
-  d.append(el('summary', p.kind.startsWith('airport') || AIP.includes(p.kind) ? '管理單位和時段' : '官方說明、主管機關和電話'), ...rows);
+  d.append(el('summary', p.kind.startsWith('airport') || AIP.includes(p.kind) ? '管理單位和時段' : '官方說明、有效期間、主管機關'), ...rows);
   return d;
+}
+
+// 主管機關電話直接放成按鈕，不用打開說明才找得到
+function calls(li, p) {
+  if (!p.phones?.length) return;
+  const row = el('div', '', { className: 'row calls' });
+  for (const n of p.phones.slice(0, 3)) row.append(el('a', `📞 ${p.agency ? p.agency + ' ' : ''}${n}`, { className: 'button', href: 'tel:' + n.replace(/[^\d#]/g, '').replace('#', ',') }));
+  li.append(row);
 }
 
 function reason(f) {
@@ -137,10 +166,11 @@ function reason(f) {
     return li;
   }
   li.append(el('strong', title(p)));
-  li.append(el('p', p.kind === 'airport200' ? '離地 200 呎（約 60 公尺）以上禁飛。'
-    : p.color === 'yellow' ? '有條件限制，照下面的官方說明做；看不懂就先打電話問主管機關。'
+  li.append(el('p', p.kind === 'airport200' ? '離地約 60 公尺（200 呎）以上禁飛。'
+    : p.color === 'yellow' ? `有條件限制，照下面的官方說明做；看不懂就先${p.phones?.length ? '打電話' : ''}問主管機關。`
     : ['SFC', 'GND'].includes(p.lower) ? '從地面起就禁飛，沒核准不能飛。' : `管制從 ${p.lower} 開始，往上到 ${p.upper}。`));
   if (p.end && p.end < today) li.append(el('p', `官方寫的期限（${p.end}）已經過了，但圖台上還列著，先當作還有效，有疑問請問主管機關。`));
+  calls(li, p);
   const n = notes(p); if (n) li.append(n);
   return li;
 }
@@ -200,13 +230,20 @@ const ms = v => Number.isFinite(v) ? v.toFixed(1) : '—';
 const WHERE = { gust: '地面陣風', wind10: '地面風速', wind80: '80 公尺高的風', wind120: '120 公尺高的風' };
 const sky = c => c == null ? '—' : c >= 95 ? '雷雨' : c >= 85 ? '陣雪' : c >= 80 ? '陣雨' : c >= 71 && c <= 77 ? '下雪' : c >= 61 ? '下雨' : c >= 51 ? '毛毛雨' : c >= 45 ? '有霧' : c === 3 ? '陰天' : c === 2 ? '多雲' : '晴';
 
+// 預報時段的標題：跨過午夜的寫「明天」，免得 23–00、00–01 看錯
+const slot = t => `${twDate(new Date((t - 3600) * 1000)) !== twDate() ? '明天 ' : ''}${hour((t - 3600) * 1000)}–${hour(t * 1000)}`;
+// 最近兩小時真正拿來判斷的風
+const peakText = w => w.peak?.at ? `${ms(w.peak.v)} m/s（${WHERE[w.peak.at]}）` : '—';
+
 function renderWeather() {
   if (!here) return;
   const { limit, known } = limitNow(), d = wx?.data, sun = daylight(here.lat, here.lng), out = [];
   if (d) {
-    const n = d.now;
-    out.push(el('p', `陣風 ${ms(n.gust)} m/s`, { className: 'big' }),
-      el('p', `上限 ${limit} m/s${known ? '' : `（${$('model').value ? '還沒填好上限' : '還沒選機型'}，先用最保守的數字）`}｜${sky(n.code)}｜${Number.isFinite(n.temp) ? Math.round(n.temp) + '°C' : '—'}`));
+    const n = d.now, w = judgeWeather(d, limit);
+    // 大字放「判斷燈號用的那個數字」：接下來兩小時、地面到 120 公尺最大的風
+    out.push(el('p', `接下來 2 小時最大風 ${peakText(w)}`, { className: 'big' }),
+      el('p', `機型上限 ${limit} m/s${known ? '' : `（${$('model').value ? '還沒填好上限' : '還沒選機型'}，先用清單裡最低的數字）`}`),
+      el('p', `現在地面陣風 ${ms(n.gust)} m/s｜${sky(n.code)}｜${Number.isFinite(n.temp) ? Math.round(n.temp) + '°C' : '—'}`));
   }
   out.push(el('p', `今天日出 ${hm(sun.rise)}，日落 ${hm(sun.set)}`));
   if (d) out.push(el('p', `預報抓取時間：${when(d.fetched)}${wx.offline ? '（現在離線，用存起來的）' : ''}`));
@@ -214,11 +251,14 @@ function renderWeather() {
   if (wx?.error) out.push(el('p', `這次沒抓到新的氣象：${wx.error}`));
   $('wx-now').replaceChildren(...out);
 
-  $('wx-table').replaceChildren();
   const s = Date.now() / 1000, rows = (d?.hours ?? []).filter(r => r.t > s && r.t <= s + LATER_H * 3600);
+  const open = $('wx-table').querySelector('details')?.open ?? false;
+  $('wx-table').replaceChildren();
   if (!rows.length) return;
-  const t = el('table'), head = el('tr'), body = el('tbody');
-  t.append(el('caption', `接下來 ${LATER_H} 小時（風速單位 m/s，每秒幾公尺）`));
+  const box = el('details'), t = el('table'), head = el('tr'), body = el('tbody');
+  box.open = open;
+  box.append(el('summary', `看接下來 ${LATER_H} 小時的預報`));
+  t.append(el('caption', '風速單位 m/s（每秒幾公尺）'));
   for (const h of ['時段', '陣風', '120 公尺', '降雨', '天氣']) head.append(el('th', h, { scope: 'col' }));
   const wind = v => {
     const c = el('td', ms(v)), lv = Number.isFinite(v) ? windLevel(v, limit) : 'ok';
@@ -227,11 +267,11 @@ function renderWeather() {
   };
   for (const r of rows) {
     const tr = el('tr');
-    tr.append(el('th', `${hour((r.t - 3600) * 1000)}–${hour(r.t * 1000)}`, { scope: 'row' }), wind(r.gust), wind(r.wind120),
+    tr.append(el('th', slot(r.t), { scope: 'row' }), wind(r.gust), wind(r.wind120),
       el('td', r.pop == null ? '—' : `${r.pop}%`), el('td', r.pop >= 60 && r.code < 51 ? '可能下雨' : sky(r.code)));
     body.append(tr);
   }
-  const th = el('thead'); th.append(head); t.append(th, body); $('wx-table').append(t);
+  const th = el('thead'); th.append(head); t.append(th, body); box.append(t); $('wx-table').append(box);
 }
 
 // 氣象和天色的原因：[燈色, 文字]
@@ -239,79 +279,152 @@ function skyReasons(w, sun, limit) {
   const out = [];
   if (sun.level === 'red') out.push(['red', `現在是日落後、日出前，沒有申請核准不能飛。下一次日出 ${hm(sun.nextRise)}。`]);
   if (sun.level === 'yellow') out.push(['yellow', `再 ${sun.left} 分鐘就日落（${hm(sun.set)}），要在那之前降落。`]);
-  const wind = `接下來兩小時${WHERE[w.peak?.at]}最大 ${ms(w.peak?.v)} m/s`;
-  if (w.wind === 'red') out.push(['red', `${wind}，超過上限 ${limit} m/s，別起飛。`]);
+  const wind = `接下來兩小時${WHERE[w.peak?.at] ?? '的風'}最大 ${ms(w.peak?.v)} m/s`;
+  if (w.wind === 'red') out.push(['red', `${wind}，已經達到或超過上限 ${limit} m/s，別起飛。`]);
   else if (w.wind === 'yellow') out.push(['yellow', `${wind}，已經到上限 ${limit} m/s 的三分之二以上，要小心。`]);
   if (!w.known) out.push(['yellow', wx?.loading && !wx.data ? '氣象讀取中…' : w.why === 'old' ? '氣象資料超過 3 小時，不能當準，請連上網路再看一次。'
-    : w.why === 'gap' ? '預報有缺數字，不能確定風有多大。' : `抓不到氣象（${wx?.error ?? '還沒讀取'}），風和雨要自己確認。`]);
+    : w.why === 'gap' ? '預報有缺時段或缺數字，不能確定風有多大。' : `抓不到氣象（${wx?.error ?? '還沒讀取'}），風和雨要自己確認。`]);
   else if (w.age > WX_WARN_MIN) out.push(['yellow', `氣象是 ${Math.floor(w.age)} 分鐘前抓的，可能已經變了。`]);
-  if (w.thunder) out.push(['yellow', '兩小時內可能有雷雨，聽到雷聲就別飛。']);
-  else if (w.rain >= 0.1 || w.pop >= 50) out.push(['yellow', `兩小時內可能下雨（機率 ${w.pop}%${w.rain >= 0.1 ? `，約 ${w.rain.toFixed(1)} 毫米` : ''}）。機器不能淋雨的話先別飛。`]);
+  if (w.thunder) out.push(['yellow', '現在或兩小時內可能有雷雨，聽到雷聲、看到閃電就別飛。']);
+  else if (w.rain >= 0.1 || w.pop >= 50) out.push(['yellow', `兩小時內可能下雨（${[w.pop != null ? `機率 ${w.pop}%` : '', w.rain >= 0.1 ? `約 ${w.rain.toFixed(1)} 毫米` : ''].filter(Boolean).join('，')}）。機器不能淋雨的話先別飛。`]);
   if (w.vis != null && w.vis < 1000) out.push(['yellow', `能見度可能只有 ${Math.round(w.vis / 100) * 100} 公尺，要能一直看得到飛機才能飛。`]);
-  if (w.known && w.later) out.push(['yellow', `${hour((w.later.t - 3600) * 1000)} 點以後${WHERE[w.later.at]}會到 ${ms(w.later.v)} m/s，${w.later.level === 'red' ? '會超過上限' : '會變得偏大'}。`]);
-  if (w.level === 'ok') out.push(['ok', `${wind}，風還好（上限 ${limit} m/s）。`]);
+  if (w.known && w.later) out.push(['yellow', `${slot(w.later.t)} 點${WHERE[w.later.at]}會到 ${ms(w.later.v)} m/s，${w.later.level === 'red' ? '會超過上限' : '會變得偏大'}。`]);
   return out;
 }
 
-let shown = '';
+// 判斷卡上的幾行摘要：每次都在同一個位置，熟了掃一眼就好
+function summaryRows({ v, w, sun, ready, limit, known }) {
+  const near = v.near.find(n => n.f.properties.kind !== 'park' && blocks(n.f)) ?? v.near.find(n => n.f.properties.kind !== 'park');
+  const air = !ready ? '讀取中…' : v.stale ? '圖資不能當準' : v.light === 'red' ? (v.hits.some(blocks) ? '⛔ 在禁飛範圍裡' : '⛔ 在禁飛範圍邊界上')
+    : v.edge.length ? '⚠️ 在管制範圍邊界上' : v.hits.length ? (v.hits.every(f => f.properties.kind === 'park') ? '⚠️ 在國家公園裡' : '⚠️ 在有限制的範圍裡')
+    : near ? `⚠️ 最近的管制範圍約 ${Math.round(near.d / 10) * 10} 公尺` : '沒碰到已知管制範圍';
+  const model = $('model').value === 'own' ? '自己填的' : MODELS.find(m => m[0] === $('model').value)?.[1];
+  return [
+    ['空域', air],
+    ['風', w.known || w.peak?.at ? `最大 ${ms(w.peak?.v)}／上限 ${limit} m/s${w.wind === 'red' ? ' ⛔' : w.wind === 'yellow' ? ' ⚠️' : ''}${w.known ? '' : '（資料不完整）'}` : wx?.loading ? '讀取中…' : '⚠️ 還沒拿到氣象'],
+    ['天色', sun.level === 'red' ? `⛔ 天黑了，日出 ${hm(sun.nextRise)}` : `日落 ${hm(sun.set)}（還有 ${Math.floor(sun.left / 60) ? `${Math.floor(sun.left / 60)} 小時 ` : ''}${sun.left % 60} 分）${sun.level === 'yellow' ? ' ⚠️' : ''}`],
+    ['機型', known ? `${model}，上限 ${limit} m/s` : `⚠️ 還沒選，先用 ${limit} m/s`, 'model'],
+  ];
+}
+
+let shown = '', lastText = '';
 function renderVerdict() {
   if (!here) return;
   const { fresh, features, ready } = state;
-  const v = judge([here.lng, here.lat], features, Object.values(fresh).map(f => f.level), here.accuracy ?? 0, twDate());
-  const { limit } = limitNow(), w = judgeWeather(wx?.data, limit), sun = daylight(here.lat, here.lng), sky = skyReasons(w, sun, limit);
-  const light = overall(v.light, sun.level, w.level);
+  let v;
+  try {
+    v = judge([here.lng, here.lat], features, ready ? Object.values(fresh).map(f => f.level) : [], here.accuracy ?? 0, twDate(), reach());
+  } catch (e) {
+    // 圖資格式怪到算不出來：不要留著上一個位置的結論
+    v = { light: 'yellow', hits: [], edge: [], near: [], soon: [], stale: true };
+    fresh.zones = { level: 'bad', active: null, text: `圖資算不出來（${e.message}）` };
+  }
+  const { limit, known } = limitNow(), w = judgeWeather(wx?.data, limit), sun = daylight(here.lat, here.lng), sky = skyReasons(w, sun, limit);
   const warned = Object.entries(fresh).filter(([, f]) => f.level === 'warn');
-  const heading = v.light === 'red' ? '這裡不能直接飛' : sun.level === 'red' ? '現在天黑，不能飛' : w.wind === 'red' ? '風太大，現在別飛' : !ready ? '空域圖資讀取中，先別起飛' : v.stale ? '圖資不能當準，先別靠這個結果' : v.edge.length ? '你在管制範圍的邊界上' : v.hits.length ? (v.hits.some(f => f.properties.kind === 'airport200' || (AIP.includes(f.properties.kind) && !blocks(f))) ? '這裡有高度限制' : v.hits.some(f => f.properties.kind !== 'park') ? '這裡有條件限制' : '這裡要另外申請') : v.near.length ? '旁邊就是管制範圍' : warned.length ? '圖資最近沒更新成功，要對官方圖台' : !w.known ? (wx?.loading && !wx.data ? '氣象讀取中…' : '氣象還沒確認') : w.wind === 'yellow' ? '風偏大，要小心' : sun.level === 'yellow' ? '快日落了' : '還差一步：看官方圖台';
+  const fort = (forts?.points ?? []).map(p => ({ ...p, d: between(here, p) })).filter(p => p.d <= FORT_M + (here.accuracy ?? 0)).sort((a, b) => a.d - b.d)[0];
+  const head = headline({ v, w, sun, ready, warned: warned.length > 0, fort: !!fort });
+  const light = overall(head.light, sun.level, w.level);
   const where = `${here.lat.toFixed(5)}, ${here.lng.toFixed(5)}` + (here.accuracy ? `（定位誤差約 ${Math.round(here.accuracy)} 公尺）` : '（手動選的位置）');
-  const items = v.hits.map(reason);
+
+  // 摘要每分鐘更新（日落倒數），跟下面的原因清單分開畫，展開的說明才不會被收起來
+  const rows = summaryRows({ v, w, sun, ready, limit, known });
+  $('summary').replaceChildren(...rows.flatMap(([k, t, id]) => {
+    const dd = el('dd', t);
+    if (id === 'model') dd.append(' ', el('button', '換', { type: 'button', className: 'link', onclick: () => { $('model').scrollIntoView({ block: 'center' }); $('model').focus(); } }));
+    return [el('dt', k), dd];
+  }));
+  $('summary').hidden = false;
+
+  const items = [];
+  const top = (text, cls = 'yellow') => items.push(el('li', text, { className: cls }));
+  if (!ready) top('空域圖資還沒讀完，讀完才知道這裡能不能飛。網路慢的話請稍等；一直讀不完就按上面的「重新讀取」，或先看官方圖台。');
+  else if (v.stale) top(Object.entries(fresh).filter(([, f]) => f.level === 'bad').map(([k, f]) => `${LABEL[k]}：${f.text}`).join('；') || '圖資不能當準。', 'red');
+  else if (warned.length) top(warned.map(([k, f]) => `${LABEL[k]}：${f.text}`).join('；') + '。這段時間新公告的臨時禁飛區可能沒包含在內。');
+  items.push(...sky.filter(r => r[0] === 'red').map(([lv, t]) => el('li', t, { className: lv })));
+  items.push(...v.hits.map(reason));
   for (const f of v.edge) {
     const li = reason(f);
     li.prepend(el('p', `你就在邊界上（離邊界不到 ${Math.round(Math.max(here.accuracy ?? 0, 10))} 公尺），位置可能有誤差，請當成已經在這個範圍裡：`));
     items.push(li);
   }
-  if (!ready) items.unshift(el('li', '空域圖資還沒讀完，讀完才知道這裡能不能飛。網路慢的話請稍等；一直讀不完就先看官方圖台。', { className: 'yellow' }));
-  else if (!v.stale && warned.length) items.unshift(el('li', warned.map(([k, f]) => `${LABEL[k]}：${f.text}`).join('；') + '。這段時間新公告的臨時禁飛區可能沒包含在內。', { className: 'yellow' }));
-  if (ready && v.stale) items.unshift(el('li', Object.entries(fresh).filter(([, f]) => f.level === 'bad').map(([k, f]) => `${LABEL[k]}：${f.text}`).join('；')));
-  const fort = (forts?.points ?? []).map(p => ({ ...p, d: between(here, p) })).filter(p => p.d <= FORT_M + (here.accuracy ?? 0)).sort((a, b) => a.d - b.d)[0];
+  for (const f of v.soon) {
+    const li = el('li'), n = notes(f.properties);
+    li.append(el('strong', title(f.properties)), el('p', `${span(f.properties)} 會禁飛，那段時間別在這裡飛。`));
+    calls(li, f.properties);
+    if (n) li.append(n);
+    items.push(li);
+  }
+  // 附近的管制範圍：最近的一處寫出來，其他收起來
+  const near = v.near.filter(n => n.f.properties.kind !== 'park' && !v.edge.includes(n.f));
+  if (near.length) {
+    const li = el('li'), [first, ...rest] = near;
+    li.append(el('strong', `${Math.round(first.d / 10) * 10} 公尺外就是${title(first.f.properties)}`), el('p', blocks(first.f) ? '航線別飛過去。' : '有條件限制，飛過去前先看規定。'));
+    if (rest.length) {
+      const d = el('details');
+      d.append(el('summary', `作業範圍內還有 ${rest.length} 處管制範圍`), ...rest.slice(0, 15).map(n => el('p', `${Math.round(n.d / 10) * 10} 公尺：${title(n.f.properties)}${blocks(n.f) ? '' : '（有條件）'}`)));
+      li.append(d);
+    }
+    items.push(li);
+  }
   if (fort) {
     const li = el('li');
     li.append(el('strong', `約 ${(fort.d / 1000).toFixed(1)} 公里外是要塞堡壘：${fort.name}`), el('p', '國防部公告的要塞堡壘附近，沒經過許可就拍攝、測量有刑責。這裡標的位置只是大概，實際範圍要先問國防部。'));
     items.push(li);
   }
-  for (const f of v.soon) {
-    const li = el('li'), n = notes(f.properties);
-    li.append(el('strong', `${title(f.properties)}`), el('p', `${span(f.properties)} 會禁飛，那段時間別在這裡飛。`));
-    if (n) li.append(n);
-    items.push(li);
-  }
-  for (const n of v.near.filter(n => n.f.properties.kind !== 'park' && !v.edge.includes(n.f)).slice(0, 3)) items.push(el('li', `${Math.round(n.d / 10) * 10} 公尺外就是${title(n.f.properties)}，別飛過去。`));
-  if (ready && !v.hits.length && !v.edge.length && !v.stale) items.push(el('li', warned.length
-    ? '用手上這版圖資看，沒有碰到民航局圖台上的禁飛區、限航區、機場、商港或國家公園；但圖資最近沒更新成功，一定要點下面的按鈕對一下官方圖台。'
-    : '沒有碰到民航局圖台上的禁飛區、限航區、機場、商港或國家公園。圖資每天自動更新，起飛前還是點下面的按鈕對一下官方圖台。'));
-  // 會擋下來的排最前面，其他接在空域後面
-  const line = ([lv, t]) => el('li', t, { className: lv });
-  items.unshift(...sky.filter(r => r[0] === 'red').map(line)); items.push(...sky.filter(r => r[0] !== 'red').map(line));
+  if (ready && !v.hits.length && !v.edge.length && !v.stale) items.push(el('li', (warned.length ? '用手上這版圖資看，' : '')
+    + `起飛點沒落在民航局圖台上的禁飛區、限航區、機場、商港或國家公園裡${reach() ? `，${reach() >= 1000 ? reach() / 1000 + ' 公里' : reach() + ' 公尺'}內${near.length ? '有上面列的管制範圍' : '也沒有'}` : ''}。飛行路線和作業範圍要另外確認，起飛前請對一下官方圖台。`));
+  items.push(...sky.filter(r => r[0] !== 'red').map(([lv, t]) => el('li', t, { className: lv })));
+
   // 每分鐘會重算一次；內容沒變就別重畫，免得展開的說明被收起來、報讀軟體一直念
-  const now = [light, heading, where, ...items.map(i => i.textContent)].join('\n');
-  if (now === shown) return;
-  shown = now;
-  $('verdict').dataset.light = light; $('verdict-title').textContent = heading; $('verdict-where').textContent = where;
+  const key = [light, head.tag, head.heading, where, ...items.map(i => i.textContent)].join('\n');
+  lastText = [`起飛前檢查｜${new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })}`, `位置：${where}`,
+    `判斷：${TAGS[head.tag]}｜${head.heading}`, ...rows.map(([k, t]) => `${k}：${t}`),
+    '民航局官方圖台、氣象署警特報、現場狀況要人工確認。'].join('\n');
+  if (key === shown) return;
+  shown = key;
+  $('verdict').dataset.light = light;
+  $('verdict-tag').textContent = TAGS[head.tag]; $('verdict-tag').hidden = false;
+  $('verdict-title').textContent = head.heading; $('verdict-where').textContent = where;
   $('reasons').replaceChildren(...items);
   $('official').href = `${OFFICIAL}&center=${here.lng.toFixed(6)},${here.lat.toFixed(6)}&level=13`;
-  $('official').hidden = false;
+  $('official').hidden = false; $('checklist').hidden = false; $('copy').hidden = false; $('reach-box').hidden = false;
+  $('locate').textContent = here.accuracy ? '📍 重新定位' : '📍 改用我現在的位置';
 }
 
+// 作業範圍：起飛點附近多遠內的管制範圍要列出來（只列出來提醒，不改變起飛點的燈號）
+const reach = () => +$('reach').value;
+$('reach').value = saved.get('reach') || '500'; if ($('reach').selectedIndex < 0) $('reach').value = '500';
+$('reach').onchange = () => { saved.set('reach', $('reach').value); shown = ''; renderVerdict(); };
+
 let posRound = 0;   // 每換一次位置加一，晚回來的 GPS 不能蓋掉使用者剛選的點
+function placePin() {
+  if (!map || !here) return;
+  pin ??= L.marker([here.lat, here.lng], { draggable: true, title: '起飛點，可以拖曳', icon: L.divIcon({ className: 'pin', iconSize: [44, 44], html: '<svg width="44" height="44"><circle cx="22" cy="22" r="12" fill="#1769aa" stroke="#fff" stroke-width="4"/></svg>' }) })
+    .on('dragend', () => { const p = pin.getLatLng(); setHere(p.lat, p.lng); }).addTo(map);
+  pin.setLatLng([here.lat, here.lng]);
+}
 function setHere(lat, lng, accuracy) {
   posRound++;
   here = { lat, lng, accuracy };
-  if (map) {
-    pin ??= L.marker([lat, lng], { draggable: true, title: '起飛點，可以拖曳', icon: L.divIcon({ className: '', iconSize: [26, 26], html: '<svg width="26" height="26"><circle cx="13" cy="13" r="10" fill="#1769aa" stroke="#fff" stroke-width="4"/></svg>' }) })
-      .on('dragend', () => { const p = pin.getLatLng(); setHere(p.lat, p.lng); }).addTo(map);
-    pin.setLatLng([lat, lng]);
-  }
-  renderWeather(); renderVerdict(); loadWeather();
+  for (const c of $('checklist').querySelectorAll('input')) c.checked = false;   // 換地點就要重新確認
+  placePin(); renderWeather(); renderVerdict(); loadWeather();
 }
+
+// 把判斷卡收回「還沒有位置」：重新定位中、定位失敗都用這個，免得把舊地點的結果當成現場的
+function clearHere(heading, text) {
+  here = null; shown = ''; pin?.remove(); pin = null; wx = null; wxRound++;
+  $('verdict').dataset.light = 'none'; $('verdict-tag').hidden = true;
+  $('verdict-title').textContent = heading; $('verdict-where').textContent = text;
+  for (const id of ['summary', 'official', 'checklist', 'copy', 'reach-box']) $(id).hidden = true;
+  $('reasons').replaceChildren();
+  $('wx-now').replaceChildren(el('p', '選好起飛點就會顯示。')); $('wx-table').replaceChildren();
+}
+
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(lastText); $('copied').textContent = '已複製，可以貼到群組。裡面有精確座標，傳出去前想一下。'; }
+  catch { $('copied').textContent = '這個瀏覽器不能自動複製，請直接截圖。'; }
+};
+$('reload').onclick = () => { load(); if (here) { wx = null; loadWeather(); } };
 
 // ---- 地圖 ----
 const LAYERS = [
@@ -355,13 +468,22 @@ function renderZones() {
 
 // ---- 搜尋 ----
 function goTo(lat, lng) { $('found').hidden = true; setHere(lat, lng); map?.setView([lat, lng], 15); }
-let asked = 0, lastAsk = 0;
+let asked = 0, lastAsk = 0, line = Promise.resolve();
 const found = new Map();   // 同樣的字不重問
-async function askPlaces(text) {
-  if (found.has(text)) return found.get(text);
-  const wait = lastAsk + 1100 - Date.now();   // 一秒最多問一次
-  if (wait > 0) await new Promise(r => setTimeout(r, wait));
-  lastAsk = Date.now();
+// 一個接一個問，前後至少隔 1.1 秒（地名搜尋服務規定一秒最多一次）；排隊時又按了新的搜尋，舊的就不送了
+function askPlaces(text, mine) {
+  const turn = line.then(async () => {
+    if (found.has(text)) return found.get(text);
+    const wait = lastAsk + 1100 - Date.now();
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    if (mine !== asked) return null;
+    lastAsk = Date.now();
+    return send(text);
+  });
+  line = turn.catch(() => {});
+  return turn;
+}
+async function send(text) {
   const r = await fetch(searchURL(text), { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('地名搜尋服務現在不能用，可以改貼座標或直接點地圖。');
   const rows = placeRows(await r.json());
@@ -374,11 +496,14 @@ $('search').onsubmit = async e => {
   if (!text) return;
   if (at) return goTo(at.lat, at.lng);
   const say = t => { const li = el('li'); li.append(el('p', t)); box.replaceChildren(li); };
-  box.hidden = false; say('搜尋中…');
+  box.hidden = false;
+  // 座標不送到外面：看不懂或不在臺灣附近，就在這裡說
+  if (looksLikeCoords(text)) return say('看起來是座標，但看不懂或不在臺灣附近。請用「24.137, 121.276」或「24°08\'13"N 121°16\'34"E」這種寫法。');
+  say('搜尋中…');
   let rows;
-  try { rows = await askPlaces(text); }
+  try { rows = await askPlaces(text, mine); }
   catch (err) { if (mine === asked) say(err instanceof TypeError || err.name === 'TimeoutError' ? '連不上地名搜尋服務。可以改貼座標，或直接點地圖。' : err.message); return; }
-  if (mine !== asked) return;
+  if (mine !== asked || !rows) return;
   if (!rows.length) return say('找不到。換個短一點的名稱試試（門牌號碼常常找不到），也可以貼座標或直接點地圖。');
   box.replaceChildren(...rows.map(r => {
     const li = el('li'), b = el('button', r.name, { type: 'button' }); b.append(el('small', r.where)); b.onclick = () => goTo(r.lat, r.lng); li.append(b); return li;
@@ -405,21 +530,20 @@ function startMap() {
 $('locate').onclick = () => {
   const b = $('locate'), done = t => { b.disabled = false; b.textContent = t; };
   b.disabled = true; b.textContent = '定位中…';
+  // 一按就先收掉上一個位置的結果：消防車移動到下一個現場時，等定位的這段時間不能還看著舊結論
+  if (here) clearHere('正在重新定位，請稍候', '上一個位置的判斷先暫停使用。');
   const mine = posRound;
-  // 定位失敗就把上一個位置的結果整個收掉，免得把舊地點的判斷當成現場的
   const fail = e => {
-    done('再定位一次');
+    done('📍 再定位一次');
     if (mine !== posRound) return;   // 等的時候使用者已經自己選了點
-    here = null; shown = ''; pin?.remove(); pin = null; wx = null; wxRound++;
-    $('verdict').dataset.light = 'none'; $('verdict-title').textContent = '還不知道你在哪';
-    $('verdict-where').textContent = e?.code === 1 ? '沒有開放定位權限。可以到瀏覽器設定打開，或直接在地圖上點起飛點。' : '定位不到。請到空曠處再試，或直接在地圖上點起飛點。';
-    $('reasons').replaceChildren(); $('official').hidden = true;
-    $('wx-now').replaceChildren(el('p', '選好起飛點就會顯示。')); $('wx-table').replaceChildren();
+    clearHere('還不知道你在哪', e?.code === 1
+      ? '沒有開放定位權限。可以到瀏覽器設定打開，或在地圖上點起飛點、在搜尋框輸入地名或座標（例如 24.137, 121.276）。'
+      : '定位不到。請到空曠處再試，或在地圖上點起飛點、在搜尋框輸入地名或座標（例如 24.137, 121.276）。');
   };
   if (!navigator.geolocation) return fail();
   navigator.geolocation.getCurrentPosition(p => {
-    if (mine !== posRound) return done('重新定位');
-    done('重新定位'); setHere(p.coords.latitude, p.coords.longitude, p.coords.accuracy);
+    if (mine !== posRound) return done('📍 重新定位');
+    done('📍 重新定位'); setHere(p.coords.latitude, p.coords.longitude, p.coords.accuracy);
     map?.setView([p.coords.latitude, p.coords.longitude], 14);
   }, fail, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
 };
@@ -430,7 +554,7 @@ $('refresh').onclick = async () => {
   try {
     const r = await fetch('api/update', { method: 'POST', headers: { 'X-Requested-With': 'app' } });
     if (!r.ok) throw 0;
-    status = await r.json(); await apply(false);
+    await apply(await r.json(), false, ++loadRound);
     msg = Object.values(status.sources).some(s => s.error) ? '檢查完了，但有項目沒成功，原因寫在下面。' : '檢查完了。';
   } catch { msg = '連不上伺服器，先用手上的圖資。'; }
   $('sync').textContent = msg; b.disabled = false; b.textContent = '立即檢查';
@@ -439,11 +563,15 @@ $('refresh').onclick = async () => {
 // 畫面一直開著也要會跨日換版；從背景切回來就重讀
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); tick(); } });
 // 時間一直走：日落、過了整點、氣象變舊都要跟著改
-const tick = () => { if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };
+// 過了午夜要馬上換成當天生效的版本（例如 00:00 生效的新限航區），不等半小時一次的重讀
+const tick = () => { if (twDate() !== today) load(); if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };
 setInterval(tick, 60000);
 setInterval(load, 30 * 60000);
 
-addEventListener('load', () => { startMap(); renderZones(); if (here) setHere(here.lat, here.lng, here.accuracy); });
+// 地圖晚一點才好：補畫起飛點就好，不算換位置（不然等 GPS 時剛好地圖好了，回來的定位會被當成過期）
+addEventListener('load', () => { startMap(); renderZones(); placePin(); });
 navigator.serviceWorker?.register('sw.js').catch(() => {});
+// 第一次打開時離線快取還沒接手，圖資沒存到裝置裡；接手後重讀一次，才真的存起來
+navigator.serviceWorker?.addEventListener('controllerchange', () => load());
 modelChanged();
 load();

@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>起飛前檢查</title>
 <meta name="theme-color" content="#14323f">
+<meta name="color-scheme" content="light dark">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -19,11 +20,31 @@
   <a id="stamp" href="#dates" aria-live="polite">圖資日期讀取中…</a>
 </header>
 <main>
-  <section id="verdict" class="card" data-light="none" aria-live="polite">
-    <h2 id="verdict-title">先定位，或在地圖上點一下起飛點</h2>
-    <p id="verdict-where"></p>
+  <section id="verdict" class="card" data-light="none">
+    <div aria-live="polite" aria-atomic="true">
+      <p id="verdict-tag" hidden></p>
+      <h2 id="verdict-title">先選起飛位置</h2>
+    </div>
+    <p id="verdict-where">按下面的按鈕用手機定位，或在地圖上點一下、搜尋地名、貼上座標（例如 24.137, 121.276）。</p>
+    <p id="datanote" hidden><span></span> <button id="reload" type="button">重新讀取</button></p>
+    <dl id="summary" hidden></dl>
+    <label id="reach-box" class="reach" hidden>作業範圍 <select id="reach">
+      <option value="0">只看起飛點</option><option value="500">起飛點 500 公尺內</option><option value="1000">1 公里內</option>
+      <option value="2000">2 公里內</option><option value="3000">3 公里內</option></select></label>
+    <div class="row"><button id="locate" class="primary">📍 用我現在的位置</button></div>
     <ul id="reasons"></ul>
-    <a id="official" class="button" target="_blank" rel="noopener" hidden>看官方圖台的這個位置</a>
+    <div class="row checks">
+      <a id="official" class="button" target="_blank" rel="noopener" hidden>查民航局官方圖台</a>
+      <a class="button" href="https://www.cwa.gov.tw/V8/C/P/Warning/FIFOWS.html" target="_blank" rel="noopener">查氣象署警特報</a>
+    </div>
+    <p class="small note">這個工具不核發飛行許可，也還沒接上警特報，所以不會亮綠燈；黃燈也要人工確認。只判斷起飛點，飛行路線和作業範圍要另外確認。</p>
+    <details id="checklist" hidden>
+      <summary>起飛前人工確認（勾完也不代表可以飛，只是提醒）</summary>
+      <label><input type="checkbox"> 已經看過官方圖台，飛行範圍需要的核准都有了</label>
+      <label><input type="checkbox"> 已經看過氣象署警特報，現場風況也確認過</label>
+      <label><input type="checkbox"> 起降場地、障礙物、返航高度都設定好了</label>
+    </details>
+    <div class="row"><button id="copy" type="button" hidden>複製檢查摘要</button><span id="copied" class="small" role="status"></span></div>
   </section>
   <section id="mapbox">
     <form id="search" role="search">
@@ -32,9 +53,9 @@
     </form>
     <ul id="found" aria-live="polite" hidden></ul>
     <div id="layers" role="group" aria-label="地圖要顯示哪些範圍（只影響畫面，不影響判斷）"></div>
+    <p class="small">關掉圖層只是不畫在地圖上，判斷還是全部都算。</p>
     <div id="map" role="application" aria-label="空域地圖"></div>
     <div class="row">
-      <button id="locate" class="primary">定位我在哪</button>
       <button id="basemap" aria-pressed="false">換成空照圖</button>
     </div>
   </section>
@@ -45,8 +66,7 @@
     <div id="wx-now"><p>選好起飛點就會顯示。</p></div>
     <div id="wx-table"></div>
     <p class="small">預報是電腦模型算的，不是現場量的，山區、海邊和高樓旁的風可能大很多。資料：<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（CC BY 4.0，經整理）</p>
-    <p class="small">大雨、強風、颱風這些警特報還沒自動接上，起飛前請點進去看。</p>
-    <a class="button" href="https://www.cwa.gov.tw/V8/C/P/Warning/FIFOWS.html" target="_blank" rel="noopener">看氣象署警特報</a>
+    <p class="small">大雨、強風、颱風這些警特報還沒自動接上，起飛前請點上面的「查氣象署警特報」。</p>
   </section>
   <section id="dates" class="card">
     <div class="row head"><h2>圖資日期</h2><button id="refresh" hidden>立即檢查</button></div>

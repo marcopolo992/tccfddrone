@@ -150,23 +150,59 @@ class UpdateTest(unittest.TestCase):
     def test_missing_restricted_area_is_rejected(self):
         # 只少一塊（RCR3），數量還在八成以上，也不能採用：少一塊就可能把紅燈變黃燈
         self.site.enr = {"2027_01_21": enr([*AREAS, area("RCR9", CIRCLE)])}
-        first = self.run_update()["restricted"]["versions"][1]
+        self.run_update()
         self.site.enr = {"2027_01_21": enr([AREAS[0], AREAS[1], AREAS[3], area("RCR9", CIRCLE)])}
         s = self.run_update("2026-12-26")["restricted"]
         self.assertIn("少了 RCR3", s["error"])
-        self.assertEqual(s["versions"][1]["sha"], first["sha"])          # 沿用舊版
+        # 先前抓好的 1/21 版也一起拿掉：到日子畫面會說「新版已生效但還沒更新到」，不會默默換上
+        self.assertEqual(self.days(s), ["2026-12-24"])
         old = air.CONFIRMED_GONE
-        air.CONFIRMED_GONE = {"RCR3"}                                       # 人工確認官方真的取消
         self.addCleanup(setattr, air, "CONFIRMED_GONE", old)
-        s = self.run_update("2026-12-27")["restricted"]
+        air.CONFIRMED_GONE = {"RCR3": "2027-03-18"}                         # 確認的是別的生效日：不算數
+        self.assertIn("少了 RCR3", self.run_update("2026-12-27")["restricted"]["error"])
+        air.CONFIRMED_GONE = {"RCR3": "2027-01-21"}                         # 人工確認：1/21 這版官方真的取消
+        s = self.run_update("2026-12-28")["restricted"]
         self.assertIsNone(s["error"])
         self.assertEqual(s["versions"][1]["count"], 4)
+
+    def test_lost_piece_of_split_area_is_rejected(self):
+        # RCR7 分兩片，新版只剩一片、還改名叫 RCR7：代號都在，但少了一片，不能採用
+        two = [area("RCR7", SQUARE + " " + SQUARE.replace("1210000E", "1220000E").replace("1211000E", "1221000E")), *AREAS[1:]]
+        self.site.enr = {"2026_12_24": enr(two), "2027_01_21": enr(two)}
+        s = self.run_update()["restricted"]
+        self.assertIsNone(s["error"])
+        self.site.enr = {"2026_12_24": enr([area("RCR7", SQUARE), *AREAS[1:]]), "2027_01_21": enr(two)}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertIn("少了 RCR7", s["error"])
+
+    def test_bad_next_issue_drops_preloaded_copy(self):
+        # 目前版新增 RCR9；下一版沒有 RCR9（官方漏了或沒讀完整）：之前先抓的下一版不能留著到日子自動換上
+        self.run_update()
+        self.site.enr = {"2026_12_24": enr([*AREAS, area("RCR9", CIRCLE)])}
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertIn("少了 RCR9", s["error"])
+        self.assertEqual(self.days(s), ["2026-12-24"])
 
     def test_too_few_restricted_areas_on_first_run(self):
         air.MIN_RESTRICTED = 25
         s = self.run_update()["restricted"]
-        self.assertIn("只讀到 4 塊", s["error"])
+        self.assertIn("只讀到 4 個", s["error"])
         self.assertEqual(s["versions"], [])
+
+    def test_withdrawn_next_issue_is_dropped(self):
+        s = self.run_update()["restricted"]
+        self.assertEqual(self.days(s), ["2026-12-24", "2027-01-21"])
+        self.assertRegex(s["versions"][0]["file"], r"_[0-9a-f]{16}\.geojson$")   # 檔名帶內容碼
+        self.site.index = index("2026-12-24")                                    # 官方把 1/21 那版撤掉了
+        s = self.run_update("2026-12-26")["restricted"]
+        self.assertEqual(self.days(s), ["2026-12-24"])
+
+    def test_correction_gets_a_new_file_name(self):
+        old = self.run_update()["restricted"]["versions"][0]["file"]
+        self.site.enr = {"2026_12_24": enr([area("RCR1", SQUARE, note="更正"), *AREAS[1:]])}
+        new = self.run_update("2026-12-26")["restricted"]["versions"][0]["file"]
+        self.assertNotEqual(old, new)
+        self.assertFalse((self.dir / old).exists())
 
     def test_one_source_failing_does_not_block_other(self):
         self.site.gis_down = True
@@ -194,6 +230,13 @@ class UpdateTest(unittest.TestCase):
         s = self.run_update("2026-12-26")["restricted"]
         geo = json.loads((self.dir / s["versions"][0]["file"]).read_text(encoding="utf-8"))
         self.assertEqual(geo["features"][0]["properties"]["lower"], "1000 FT AMSL")
+
+    def test_circles_are_drawn_finely(self):
+        # 每 1 度一點：半徑 5 公里的圓，折線離真正的圓最多差約 0.2 公尺
+        geo = air.parse_enr51(enr(AREAS), {"amdt": "x", "effective": "2026-12-24"})
+        g = geo["features"][1]["geometry"]
+        ring = g["coordinates"][0] if g["type"] == "Polygon" else g["coordinates"][0][0]
+        self.assertGreaterEqual(len(ring), 361)
 
     def test_split_rows_belong_to_same_area(self):
         two = ('<tr><td rowspan="1"><p>RCR7</p><p>石礁/Shihjiao</p></td><td></td><td rowspan="2">晝夜</td></tr>'
@@ -224,6 +267,29 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual((z["機場0200呎"]["lower"], z["機場0200呎"]["color"]), ("200 FT", "yellow"))
         self.assertEqual(z["商港-測試港"]["color"], "yellow")
         self.assertEqual(z["測試國家公園"]["link"], "")    # 連不到的網站不給
+
+    def test_same_name_temporary_zone_with_other_shape_is_kept(self):
+        # 同一場活動分兩塊：主圖層只有一塊，臨時圖層另一塊同名，不能當成重複丟掉
+        self.site.gis.layers["Temporary_Area/FeatureServer/19"].append((row("縣5"), square(121.9, 23.5)))
+        s, z = self.zones()
+        self.assertIsNone(s["error"])
+        self.assertIn("縣5（2）", z)
+        self.assertNotIn("縣0（2）", z)                  # 名稱和範圍都一樣的才算重複
+
+    def test_empty_temporary_layer_is_fine(self):
+        self.site.gis.layers["Temporary_Area/FeatureServer/19"] = []
+        s, z = self.zones()
+        self.assertIsNone(s["error"])
+
+    def test_tiny_shapes_are_kept(self):
+        dot = [[121.000001, 24.000001]] * 4
+        hole = [[121.002, 24.002], [121.003, 24.003], [121.002, 24.002], [121.002, 24.002]]
+        outer = [[121, 24], [121.01, 24], [121.01, 24.01], [121, 24.01], [121, 24]]
+        g = air._outline({"type": "MultiPolygon", "coordinates": [[outer, hole], [dot]]}, "測試")["coordinates"]
+        self.assertEqual(len(g[0]), 1)                                 # 縮成線的洞拿掉，範圍只會變大
+        self.assertEqual(len({tuple(c) for c in g[1][0]}), 4)          # 縮成一點的範圍變成小方塊
+        xs = [c[0] for c in g[1][0]]
+        self.assertAlmostEqual(max(xs) - min(xs), 0.0002, places=6)
 
     def test_dates(self):
         for raw, want in (("115/12/31", "2026-12-31"), ("2027/1/1", "2027-01-01"), ("999/12/31", None),

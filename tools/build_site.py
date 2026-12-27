@@ -1,11 +1,13 @@
 """給 GitHub Actions 用的：接回網站上現有的圖資、組出要發布的網站。
 
-  python tools/build_site.py restore https://帳號.github.io/儲存庫/
+  python tools/build_site.py restore https://帳號.github.io/儲存庫/ [--first]
       把網站上目前的 status.json 和圖資檔抓回「空域圖資/」，更新時才能跟上一版比對、保留可回退的版本。
-      網站上還沒有圖資（第一次發布）就略過；其他錯誤直接失敗，網站維持原樣不會被蓋掉。
-  python tools/build_site.py build
+      只有加 --first（這個儲存庫從來沒發布過）時，網站上沒有圖資才可以從頭抓；
+      否則接不回來就失敗，網站維持原樣（免得網站暫時壞掉時，用沒有比對基準的新資料蓋過去）。
+  python tools/build_site.py build [--ci]
       把 web/ 和目前用得到的圖資組成 _site/，交給 GitHub Pages 發布。
-      禁飛區、限航區任何一種沒有完整可用的圖資，就直接失敗，不發布（網站維持上一版）。
+      禁飛區、限航區任何一種沒有今天能用的完整圖資，就直接失敗，不發布（網站維持上一版）。
+      --ci：還要確認這次真的有跑過更新程式（每個來源都有兩小時內的「上次嘗試」時間）。
 """
 import datetime as dt
 import hashlib
@@ -44,25 +46,32 @@ def files(status):
 
 
 def check(name, body, v):
-    """圖資檔要是完整的：格式對、有內容、筆數和內容摘要都跟清單上寫的一樣。不對就丟出錯誤。"""
+    """圖資檔要是完整的：清單欄位齊全、格式對、每筆都是面、筆數和內容摘要都跟清單上寫的一樣。不對就丟出錯誤。"""
+    if not all(v.get(k) for k in ("count", "sha", "effective")):
+        raise ValueError(f"{name} 在清單上缺了筆數、摘要或生效日")
     geo = json.loads(body)
     feats = geo.get("features") if isinstance(geo, dict) and geo.get("type") == "FeatureCollection" else None
     if not isinstance(feats, list) or not feats:
         raise ValueError(f"{name} 不是正常的圖資檔")
-    if "count" in v and len(feats) != v["count"]:
+    for f in feats:
+        g = f.get("geometry") if isinstance(f, dict) else None
+        if not isinstance(f.get("properties"), dict) or not isinstance(g, dict) or g.get("type") not in ("Polygon", "MultiPolygon") \
+                or not isinstance(g.get("coordinates"), list) or not g["coordinates"]:
+            raise ValueError(f"{name} 裡有不是範圍（面）的資料")
+    if len(feats) != v["count"]:
         raise ValueError(f"{name} 應該有 {v['count']} 筆，實際 {len(feats)} 筆")
     sha = hashlib.sha256(json.dumps(geo, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
-    if "sha" in v and sha != v["sha"]:
+    if sha != v["sha"]:
         raise ValueError(f"{name} 的內容跟清單上的摘要對不起來")
 
 
-def restore(site, get=get):
+def restore(site, get=get, first=False):
     site = site.rstrip("/") + "/"
     try:
         status = json.loads(get(site + "data/status.json", 2_000_000))
     except urllib.error.HTTPError as e:
-        if e.code == 404:
-            print("網站上還沒有圖資，從頭抓。")
+        if e.code == 404 and first:
+            print("第一次發布，網站上還沒有圖資，從頭抓。")
             return
         raise
     DATA.mkdir(exist_ok=True)
@@ -91,17 +100,39 @@ def usable(status, today):
                 print(f"略過 {v['file']}：{e}")
         src["versions"] = keep
     for key in REQUIRED:
-        if not any(v["effective"] <= today for v in status.get("sources", {}).get(key, {}).get("versions", [])):
-            err = status.get("sources", {}).get(key, {}).get("error")
-            problems.append(f"{key} 沒有今天能用的完整圖資" + (f"（{err}）" if err else ""))
+        src = status.get("sources", {}).get(key, {})
+        now = [v for v in src.get("versions", []) if v["effective"] <= today]
+        err = f"（{src['error']}）" if src.get("error") else ""
+        # 跟手機用同一套規則：今天該用的是「已生效裡最新的」；官方已經生效的新版沒抓到，就不能拿舊版充數
+        missed = [a["effective"] for a in src.get("announced", []) if a["effective"] <= today and (not now or a["effective"] > now[-1]["effective"])]
+        if not now:
+            problems.append(f"{key} 沒有今天能用的完整圖資{err}")
+        elif missed:
+            problems.append(f"{key} 的 {missed[-1]} 新版已經生效，手上沒有完整的檔{err}")
     if problems:
         raise SystemExit("不發布，網站維持上一版：" + "；".join(problems))
     return status
 
 
-def build(today=None):
-    today = today or dt.datetime.now(TW).date().isoformat()
-    status = usable(json.loads((DATA / "status.json").read_text(encoding="utf-8")), today)
+def tried(status, now, hours=2):
+    """這次真的有跑更新程式：每個來源的「上次嘗試」都在幾小時內。更新程式半路當掉時，不要把舊狀態再發布一次。"""
+    for key in REQUIRED:
+        t = status.get("sources", {}).get(key, {}).get("last_try")
+        try:
+            ok = t and now - dt.datetime.fromisoformat(t) < dt.timedelta(hours=hours)
+        except ValueError:
+            ok = False
+        if not ok:
+            raise SystemExit(f"不發布：{key} 這次沒有跑到更新（上次嘗試 {t or '沒有紀錄'}）")
+
+
+def build(today=None, ci=False, now=None):
+    now = now or dt.datetime.now(TW)
+    today = today or now.date().isoformat()
+    status = json.loads((DATA / "status.json").read_text(encoding="utf-8"))
+    if ci:
+        tried(status, now)
+    status = usable(status, today)
     if OUT.exists():
         shutil.rmtree(OUT)
     shutil.copytree(WEB, OUT)
@@ -116,9 +147,9 @@ def build(today=None):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    if sys.argv[1:2] == ["restore"] and len(sys.argv) == 3:
-        restore(sys.argv[2])
-    elif sys.argv[1:] == ["build"]:
-        build()
+    if sys.argv[1:2] == ["restore"] and len(sys.argv) in (3, 4) and sys.argv[3:] in ([], ["--first"]):
+        restore(sys.argv[2], first=sys.argv[3:] == ["--first"])
+    elif sys.argv[1:] in (["build"], ["build", "--ci"]):
+        build(ci=sys.argv[2:] == ["--ci"])
     else:
         sys.exit(__doc__)
