@@ -1,4 +1,4 @@
-import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, windLevel, worstWind, WX_WARN_MIN } from './logic.js?v=12';
+import { between, blocks, daylight, FORT_M, freshness, fromGround, goodFeature, headline, judge, judgeWeather, LATER_H, overall, placeRows, searchPlan, searchText, searchURL, sha256hex, telHref, tidyWeather, TAGS, twDate, weatherURL, whereText, windLevel, WX_WARN_MIN, EDGE_MIN_M } from './logic.js?v=13';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); e.textContent = text ?? ''; Object.assign(e, attrs); return e; };
@@ -34,7 +34,13 @@ const stamp = st => Object.values(st?.sources ?? {}).map(s => Date.parse(s?.last
 function heard(list) {
   if (!list?.sources || stamp(list) <= stamp(latest)) return;
   latest = list;
-  if (state.ready && stamp(list) > applied) { state = { ...state, ready: false }; renderVerdict(); }
+  if (state.ready && stamp(list) > applied) pause();
+}
+// 舊圖資先停用（拿到更新的清單、換日了）：判斷卡暫停，最下面「已經存好」也先撤下，新的下載確認完再出現
+function pause(note) {
+  state = { ...state, ready: false }; renderVerdict();
+  try { renderDates(); } catch { /* 下次重讀再畫 */ }
+  if (note) { $('datanote').hidden = false; $('datanote').firstChild.textContent = note; }
 }
 async function load() {
   const mine = ++loadRound, now = new Date(), day = twDate(now);
@@ -172,7 +178,7 @@ async function apply(st, offline, mine, prev, now = new Date(), note = '') {
   if (!features.some(f => f.properties.kind === 'park')) features.push(...parks ?? []);
   if (mine !== loadRound) return;
   // 讀的時候過了午夜：昨天選的版本不能拿來下結論，先暫停判斷，load() 會用新的日期再讀一次
-  if (twDate() !== twDate(now)) { state = { ...state, ready: false }; renderVerdict(); return; }
+  if (twDate() !== twDate(now)) { pause('換日了，正在確認今天該用的圖資…'); return; }
   // 下載圖資的時候又拿到了比較新的清單（另一次重讀）：這次的結果不能用，用新清單再算一次
   if (latest && stamp(st) < stamp(latest)) { load(); return; }
   if (st?.sources && stamp(st) >= stamp(latest)) latest = st;
@@ -201,7 +207,7 @@ function renderDates() {
   $('datanote').hidden = !note; $('datanote').firstChild.textContent = note;
   if (reloadNote) $('sync').textContent = reloadNote;
   else if (status) $('sync').textContent = (offline ? '現在離線，用的是這台裝置裡存的圖資。' : status.schedule ?? '每天自動檢查一次，有新版會自己換上。')
-    + (offlineFor === status && !offline ? '這台裝置已經存好離線用的圖資，沒訊號也能看。' : '');
+    + (offlineFor === status && !offline ? (state.ready && today === twDate() ? '這台裝置已經存好離線用的圖資，沒訊號也能看。' : '正在確認今天的離線圖資…') : '');
 
   $('sources').replaceChildren(...Object.keys(LABEL).map(key => {
     const src = status?.sources?.[key] ?? {}, f = fresh[key], box = el('div', '', { className: 'src' });
@@ -448,11 +454,16 @@ function drawVerdict() {
   const { fresh, features } = state;
   // 過了午夜、今天的版本還沒選好：每次判斷都檢查，不等每分鐘一次的計時器
   const ready = state.ready && today === twDate();
-  if (state.ready && !ready && !(loading?.day === twDate() && loading.mine === loadRound)) setTimeout(load);
+  if (state.ready && !ready) {
+    // 換日了：最下面「已經存好」也馬上撤下（renderDates 只看 state 和日期，不會回頭呼叫這裡）
+    try { renderDates(); } catch { /* 下次重讀再畫 */ }
+    $('datanote').hidden = false; $('datanote').firstChild.textContent = '換日了，正在確認今天該用的圖資…';
+    if (!(loading?.day === twDate() && loading.mine === loadRound)) setTimeout(load);
+  }
   let v;
   try {
     // 圖資還沒讀好（含換日後還沒選好今天的版本）：不拿手上的舊範圍下結論
-    v = judge([here.lng, here.lat], ready ? features : [], ready ? Object.values(fresh).map(f => f.level) : [], here.accuracy ?? 0, twDate(), reach());
+    v = judge([here.lng, here.lat], ready ? features : [], ready ? Object.values(fresh).map(f => f.level) : [], edgeOf(here), twDate(), reach());
   } catch (e) {
     // 圖資格式怪到算不出來：不要留著上一個位置的結論
     v = { light: 'yellow', hits: [], edge: [], near: [], soon: [], stale: true };
@@ -460,10 +471,10 @@ function drawVerdict() {
   }
   const { limit, known } = limitNow(), w = judgeWeather(wx?.data, limit), sun = daylight(here.lat, here.lng), sky = skyReasons(w, sun, limit);
   const warned = Object.entries(fresh).filter(([, f]) => f.level === 'warn');
-  const fort = (forts?.points ?? []).map(p => ({ ...p, d: between(here, p) })).filter(p => p.d <= FORT_M + (here.accuracy ?? 0)).sort((a, b) => a.d - b.d)[0];
+  const fort = (forts?.points ?? []).map(p => ({ ...p, d: between(here, p) })).filter(p => p.d <= FORT_M + (here.accuracy ?? 0) + (here.pad ?? 0)).sort((a, b) => a.d - b.d)[0];
   const head = headline({ v, w, sun, ready, warned: warned.length > 0, fort: !!fort });
   const light = overall(head.light, sun.level, w.level);
-  const where = `${here.lat.toFixed(5)}, ${here.lng.toFixed(5)}` + (here.accuracy ? `（定位誤差約 ${Math.round(here.accuracy)} 公尺）` : '（手動選的位置）');
+  const where = whereText(here.lat, here.lng, here.accuracy, here.digits);
 
   // 摘要每分鐘更新（日落倒數），跟下面的原因清單分開畫，展開的說明才不會被收起來
   const rows = summaryRows({ v, w, sun, ready, limit, known });
@@ -483,7 +494,7 @@ function drawVerdict() {
   items.push(...v.hits.map(reason));
   for (const f of v.edge) {
     const li = reason(f);
-    li.prepend(el('p', `你就在邊界上（離邊界不到 ${Math.round(Math.max(here.accuracy ?? 0, 10))} 公尺），位置可能有誤差，請當成已經在這個範圍裡：`));
+    li.prepend(el('p', `你就在邊界上（離邊界不到 ${Math.ceil(Math.max(edgeOf(here), EDGE_MIN_M))} 公尺），位置可能有誤差，請當成已經在這個範圍裡：`));
     items.push(li);
   }
   for (const f of v.soon) {
@@ -549,9 +560,12 @@ function placePin() {
     .on('dragend', () => { const p = pin.getLatLng(); setHere(p.lat, p.lng); }).addTo(map);
   pin.setLatLng([here.lat, here.lng]);
 }
-function setHere(lat, lng, accuracy) {
+// 判斷用的定位誤差：貼回摘要的位置另外多 pad（補座標四捨五入），最少也照邊界門檻再加 pad
+function edgeOf(h) { return h.pad ? Math.max(h.accuracy ?? 0, EDGE_MIN_M) + h.pad : h.accuracy ?? 0; }
+// pad、digits：從摘要貼回來的位置才有（見 logic.js 的 searchPlan）
+function setHere(lat, lng, accuracy, pad, digits) {
   posRound++;
-  here = { lat, lng, accuracy };
+  here = { lat, lng, accuracy, ...(pad ? { pad, digits } : {}) };
   for (const c of $('checklist').querySelectorAll('input')) c.checked = false;   // 換地點就要重新確認
   placePin(); renderWeather(); renderVerdict(); loadWeather();
 }
@@ -616,7 +630,7 @@ function renderZones() {
 }
 
 // ---- 搜尋 ----
-function goTo(lat, lng) { $('found').hidden = true; setHere(lat, lng); map?.setView([lat, lng], 15); }
+function goTo(lat, lng, accuracy, pad, digits) { $('found').hidden = true; setHere(lat, lng, accuracy, pad, digits); map?.setView([lat, lng], 15); }
 let asked = 0, lastAsk = 0, line = Promise.resolve();
 const found = new Map();   // 同樣的字不重問
 // 一個接一個問，前後至少隔 1.1 秒（地名搜尋服務規定一秒最多一次）；排隊時又按了新的搜尋，舊的就不送了
@@ -641,13 +655,13 @@ async function send(text) {
 }
 $('search').onsubmit = async e => {
   e.preventDefault();
-  const text = searchText($('q').value), box = $('found'), at = parseCoords(text), mine = ++asked;
+  const text = searchText($('q').value), box = $('found'), plan = searchPlan(text), mine = ++asked;
   if (!text) return;
-  if (at) return goTo(at.lat, at.lng);
+  if (plan.go) return goTo(plan.go.lat, plan.go.lng, plan.go.accuracy, plan.go.pad, plan.go.digits);   // 貼回摘要的位置行，定位誤差也帶回來
   const say = t => { const li = el('li'); li.append(el('p', t)); box.replaceChildren(li); };
   box.hidden = false;
   // 座標不送到外面：看不懂或不在臺灣附近，就在這裡說
-  if (looksLikeCoords(text)) return say('看起來是座標，但看不懂或不在臺灣附近。請用「24.137, 121.276」或「24°08\'13"N 121°16\'34"E」這種寫法。');
+  if (plan.block) return say('看起來有座標，但看不懂或不在臺灣附近，所以沒有送去地名搜尋。請只貼「24.137, 121.276」或「24°08\'13"N 121°16\'34"E」這種寫法；要找地名，請把數字拿掉再搜。');
   say('搜尋中…');
   let rows;
   try { rows = await askPlaces(text, mine); }
@@ -719,7 +733,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { lo
 const tick = () => {
   if (twDate() !== today) {
     // 換日了：今天的版本還沒選好之前，不能拿昨天的圖資下結論（網路慢時新版可能要等很久）
-    if (state.ready) { state = { ...state, ready: false }; $('datanote').hidden = false; $('datanote').firstChild.textContent = '換日了，正在確認今天該用的圖資…'; }
+    if (state.ready) pause('換日了，正在確認今天該用的圖資…');
     if (!(loading?.day === twDate() && loading.mine === loadRound)) load();
   }
   if (here && !document.hidden) { renderWeather(); renderVerdict(); loadWeather(); } };

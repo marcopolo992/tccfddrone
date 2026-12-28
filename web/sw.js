@@ -1,11 +1,11 @@
 // 離線備援：平常一律抓最新的，連不上才用存起來的那份
 // 名稱帶專案前綴：同一個 github.io 網域底下可能還有別的網站，只清自己的舊快取
 // 程式（網頁本身）跟著版本換；圖資和氣象另外放，換程式版本時不會跟著被清掉
-const V = '12';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
-const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-12', DATA_CACHE = PREFIX + 'data';
+const V = '13';   // 程式版本：跟 index.html、app.js 的 import、下面的 SHELL 一致
+const PREFIX = 'tccfddrone-preflight-', SHELL_CACHE = PREFIX + 'shell-13', DATA_CACHE = PREFIX + 'data';
 const mine = k => k.startsWith(PREFIX);
 // app.js、logic.js 帶版本號（跟 index.html、app.js 的 import 一致），換版時新舊程式不會混用
-const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=12', 'logic.js?v=12', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'app.js?v=13', 'logic.js?v=13', 'help.html', 'help.css', 'icon.svg', 'icon-180.png', 'icon-512.png', 'parks.geojson', 'forts.json', 'manifest.webmanifest',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 const WX_HOST = 'api.open-meteo.com';
 const isData = url => url.hostname === WX_HOST || (url.origin === location.origin && url.pathname.includes('/data/'));
@@ -88,6 +88,17 @@ const pageIsThisVersion = html => {
   // 只認這兩種寫法（相對於網站所在的資料夾）；「/app.js」會跑到網域根目錄，不算
   return apps.length > 0 && apps.every(u => u === `app.js?v=${V}` || u === `./app.js?v=${V}`);
 };
+// 使用說明頁：不載入程式，改看它自己標的版本，跟這一版一樣才存，離線時才不會拿到舊說明。
+// 不去解析網頁：開頭五行要一字不差（第五行就是版本標記），而且整頁只能出現一次「help-version」；
+// 註解、文字裡、別種寫法的標記都不算，多一個也不收。說明頁只用這一條規則，主頁的版本檢查照舊、不放寬
+const HELP = new URL('help.html', self.registration.scope).href, HELP_PATH = new URL(HELP).pathname;
+const isHelp = url => url.origin === location.origin && url.pathname === HELP_PATH;
+const helpIsThisVersion = html => {
+  const s = String(html).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');   // Windows 換行、BOM 不影響
+  return s.startsWith(`<!doctype html>\n<html lang="zh-Hant">\n<head>\n<meta charset="utf-8">\n<meta name="help-version" content="${V}">\n`)
+    && (s.match(/help-version/gi) ?? []).length === 1;
+};
+const pageOK = (href, html) => isHelp(new URL(href)) ? helpIsThisVersion(html) : pageIsThisVersion(html);
 // 安裝時抓到的網頁要是這一版；部署中途拿到舊網頁就不裝，下次再試，舊版離線快取照常用
 // 先裝進暫存的快取，確認無誤才搬進這一版的快取；這一版的快取已經在了就不動它（平常上網時會一份份更新）：
 // 失敗時不會動到已經在用的離線程式，搬到一半失敗就把搬了一半的新快取刪掉
@@ -96,17 +107,17 @@ self.addEventListener('install', e => e.waitUntil((async () => {
   try {
     const c = await caches.open(tmp);
     await c.addAll(SHELL);
-    for (const u of ['./', 'index.html']) {
-      const page = await (await c.match(new URL(u, self.registration.scope).href))?.text();
-      if (!page || !pageIsThisVersion(page)) throw new Error('網頁跟程式版本對不起來');
+    for (const u of ['./', 'index.html', HELP]) {
+      const href = new URL(u, self.registration.scope).href, page = await (await c.match(href))?.text();
+      if (!page || !pageOK(href, page)) throw new Error('網頁跟程式版本對不起來');
     }
     // 這一版的快取已經在：只補缺的（之前裝到一半留下的），已經有的不覆寫；
     // 但存著的網頁用現在的規則看不是這一版（以前的檢查比較鬆時存進去的），就換成剛確認過的這份
-    const shell = await caches.open(SHELL_CACHE), pages = ['./', 'index.html'].map(u => new URL(u, self.registration.scope).href);
+    const shell = await caches.open(SHELL_CACHE), pages = ['./', 'index.html', HELP].map(u => new URL(u, self.registration.scope).href);
     try {
       for (const req of await c.keys()) {
         const cur = had ? await shell.match(req) : undefined;
-        if (!cur || (pages.includes(req.url) && !pageIsThisVersion(await cur.text()))) await shell.put(req, await c.match(req));
+        if (!cur || (pages.includes(req.url) && !pageOK(req.url, await cur.text()))) await shell.put(req, await c.match(req));
       }
     } catch (err) { if (!had) await caches.delete(SHELL_CACHE); throw err; }
   } finally { await caches.delete(tmp); }
@@ -233,8 +244,9 @@ async function keep(cache, req, r, url, wx) {
   }
   // 網頁本身：引用的程式版本跟這一版離線快取不一樣（部署中途拿到舊網頁），就不存，離線時才不會拿舊網頁配新程式
   if (url.origin === location.origin && (url.pathname.endsWith('/') || url.pathname.endsWith('.html'))
-      && !pageIsThisVersion(await body.text())) return r;
-  await cache.put(req, new Response(body, { status: 200, headers: h }));
+      && !pageOK(url.href, await body.text())) return r;
+  // 說明頁不管網址後面帶什麼（help.html?x），都存成同一份，離線時也從這份拿
+  await cache.put(isHelp(url) ? HELP : req, new Response(body, { status: 200, headers: h }));
   if (wx) {   // 看過的地點只留最近 20 個
     const old = (await cache.keys()).filter(k => new URL(k.url).hostname === WX_HOST);
     await Promise.all(old.slice(0, -20).map(k => cache.delete(k)));
@@ -252,7 +264,7 @@ self.addEventListener('fetch', e => {
     if (lib) return await cache.match(e.request.url) ?? fetch(e.request);
     if (e.request.url === COMPLETE) return await cache.match(COMPLETE) ?? new Response('{}', { status: 404 });
     const fallback = async err => {
-      const old = await cache.match(e.request);
+      const old = await cache.match(isHelp(url) ? HELP : e.request);
       if (!old) throw err;
       const h = new Headers(old.headers); h.set('X-Offline', '1');
       return new Response(old.body, { status: 200, headers: h });

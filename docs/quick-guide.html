@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<!-- 一頁快速說明（傳群組用）。改完用 README「一頁快速說明」那段的指令轉成 PDF 和 PNG -->
+<title>空域小幫手｜一頁快速說明</title>
+<style>
+@page { size:A4; margin:0; }
+:root { --ink:#14232b; --soft:#50636d; --line:#cfd9de; --deep:#14323f; --dot:#bc4609;
+  --ph-body:#1f2a30; --ph-screen:#eef2f4; --ph-card:#fff; --ph-line:#cfd9de; --ph-text:#9aa9b1; --ph-map:#dce8d5; --ph-sea:#cfe3ef; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:#fff; }
+@media print { html { height:1110px; overflow:hidden; } }
+body { width:794px; height:1110px; overflow:hidden; color:var(--ink); font:16px/1.5 "Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;
+  -webkit-print-color-adjust:exact; print-color-adjust:exact; display:flex; flex-direction:column; }
+header { background:var(--deep); color:#fff; display:flex; align-items:center; gap:18px; padding:16px 32px; }
+header .ico { width:76px; height:76px; flex:none; }
+header h1 { margin:0; font-size:36px; line-height:1.2; letter-spacing:.04em; }
+header p { margin:4px 0 0; font-size:18px; opacity:.92; }
+header .qr { margin-left:auto; background:#fff; border-radius:10px; padding:8px 8px 4px; text-align:center; color:var(--ink); font-size:13px; font-weight:700; }
+header .qr svg { width:96px; height:96px; display:block; }
+main { flex:1; padding:10px 32px 0; display:flex; flex-direction:column; gap:10px; }
+h2 { margin:0 0 4px; font-size:21px; display:flex; align-items:center; gap:10px; }
+h2 .no { width:32px; height:32px; border-radius:50%; background:var(--deep); color:#fff; display:inline-grid; place-items:center; font-size:17px; }
+.steps svg { width:100%; height:auto; display:block; max-height:200px; }
+.lights { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.l { border-radius:10px; padding:6px 12px; font-size:14px; line-height:1.4; }
+.l b { display:block; font-size:16.5px; }
+.red { background:#b3201b; color:#fff; } .yel { background:#ffe9bd; border:1px solid #e5bd69; }
+.nogreen { grid-column:1 / -1; background:#eef2f4; border:1px solid var(--line); }
+.home { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.os { border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+.os h3 { margin:0 0 8px; font-size:18px; }
+.flow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:15px; }
+.chip { display:inline-flex; align-items:center; gap:6px; border:2px solid var(--dot); border-radius:8px; padding:4px 10px; font-weight:700; background:#fff; }
+.chip svg { width:20px; height:20px; }
+.to { color:var(--dot); font-weight:900; font-size:18px; }
+.os p { margin:8px 0 0; font-size:13px; color:var(--soft); }
+.tip1 { margin:4px 0 0; font-size:14.5px; text-align:center; }
+.priv { margin:0; font-size:12.5px; color:var(--soft); }
+.off { font-size:14.5px; background:#fff4ec; border-left:5px solid var(--dot); border-radius:0 8px 8px 0; padding:8px 12px; }
+footer { padding:8px 32px 14px; font-size:12.5px; color:var(--soft); display:flex; justify-content:space-between; gap:16px; border-top:1px solid var(--line); margin-top:12px; }
+footer b { color:var(--ink); }
+/* 三步驟示意圖用到的樣式（跟網站說明頁 web/help.css 相同，只留淺色） */
+.ph-body { fill:var(--ph-body); } .ph-screen { fill:var(--ph-screen); } .ph-card { fill:var(--ph-card); stroke:var(--ph-line); }
+.ph-head { fill:#14323f; } .ph-line { fill:var(--ph-text); } .ph-map { fill:var(--ph-map); } .ph-sea { fill:var(--ph-sea); }
+.ph-red { fill:#b3201b; } .ph-amber { fill:#ffe9bd; stroke:#e5bd69; } .ph-deep { fill:#14323f; } .ph-white { fill:#fff; }
+.ph-btn { fill:var(--ph-card); stroke:#5f737d; } .ph-pin { fill:#1769aa; stroke:#fff; stroke-width:4; }
+.ph-zone-r { fill:rgba(204,51,51,.3); stroke:#c33; stroke-width:2; } .ph-sum { fill:rgba(255,255,255,.14); }
+.t { fill:var(--ink); font-family:"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif; } .t-w { fill:#fff; } .t-d { fill:#14232b; }
+.ring { fill:none; stroke:var(--dot); stroke-width:3; } .arrow { fill:none; stroke:var(--dot); stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
+.tap { fill:var(--dot); opacity:.35; }
+.ic { fill:none; stroke:#1769aa; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="ico" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#14323f" stroke="#fff" stroke-width="16"/><g fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round"><path d="M170 170l172 172M342 170L170 342"/><circle cx="150" cy="150" r="52"/><circle cx="362" cy="150" r="52"/><circle cx="150" cy="362" r="52"/><circle cx="362" cy="362" r="52"/></g><circle cx="256" cy="256" r="40" fill="#ffc34d"/></symbol>
+  <symbol id="mph" viewBox="0 0 200 360"><rect class="ph-body" x="4" y="4" width="192" height="352" rx="28"/><rect class="ph-screen" x="12" y="12" width="176" height="336" rx="21"/></symbol>
+</svg>
+<header>
+  <svg class="ico"><use href="#ico"/></svg>
+  <div><h1>空域小幫手</h1><p>空拍機起飛前，用手機查空域、風、天色</p><p><b>marcopolo992.github.io/tccfddrone</b></p></div>
+  <div class="qr"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" class="segno"><path class="qrline" stroke="#14323f" d="M0 0.5h7m2 0h4m1 0h2m1 0h3m2 0h7m-29 1h1m5 0h1m2 0h1m2 0h1m1 0h4m2 0h1m1 0h1m5 0h1m-29 1h1m1 0h3m1 0h1m2 0h1m2 0h1m4 0h1m1 0h2m1 0h1m1 0h3m1 0h1m-29 1h1m1 0h3m1 0h1m2 0h1m1 0h2m1 0h2m2 0h2m2 0h1m1 0h3m1 0h1m-29 1h1m1 0h3m1 0h1m6 0h1m1 0h2m5 0h1m1 0h3m1 0h1m-29 1h1m5 0h1m1 0h1m2 0h2m1 0h2m2 0h3m1 0h1m5 0h1m-29 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-20 1h1m2 0h1m4 0h1m1 0h2m-21 1h1m2 0h1m1 0h2m1 0h2m1 0h4m1 0h1m2 0h1m1 0h1m1 0h1m-22 1h2m4 0h1m1 0h2m4 0h1m4 0h2m2 0h1m2 0h1m-29 1h1m2 0h1m2 0h1m9 0h1m1 0h6m1 0h3m-27 1h2m1 0h1m2 0h1m2 0h4m6 0h1m1 0h1m3 0h2m-27 1h1m4 0h2m1 0h1m1 0h3m2 0h2m3 0h2m2 0h1m1 0h2m-28 1h4m2 0h1m2 0h2m1 0h1m3 0h3m-18 1h1m1 0h1m1 0h1m1 0h1m2 0h4m2 0h1m2 0h1m1 0h2m1 0h4m-28 1h2m1 0h2m3 0h1m3 0h1m3 0h3m1 0h1m1 0h1m1 0h1m1 0h1m-28 1h2m2 0h1m1 0h2m1 0h2m1 0h1m4 0h1m3 0h1m1 0h1m3 0h1m-27 1h4m4 0h1m1 0h4m1 0h1m3 0h4m1 0h1m2 0h1m-29 1h1m2 0h1m1 0h3m1 0h1m1 0h2m3 0h3m2 0h1m1 0h2m2 0h2m-27 1h4m1 0h5m2 0h2m1 0h1m5 0h1m3 0h2m-29 1h1m3 0h4m1 0h2m2 0h1m4 0h7m1 0h1m-19 1h1m3 0h1m3 0h1m3 0h1m3 0h1m1 0h3m-29 1h7m3 0h2m4 0h2m2 0h1m1 0h1m1 0h1m2 0h1m-28 1h1m5 0h1m1 0h1m3 0h2m2 0h1m2 0h2m3 0h5m-29 1h1m1 0h3m1 0h1m2 0h1m1 0h2m1 0h4m2 0h5m-25 1h1m1 0h3m1 0h1m1 0h2m2 0h2m2 0h1m2 0h2m1 0h6m-28 1h1m1 0h3m1 0h1m4 0h1m1 0h1m3 0h4m3 0h3m1 0h1m-29 1h1m5 0h1m7 0h1m1 0h5m1 0h1m4 0h1m-28 1h7m1 0h5m1 0h2m1 0h1m2 0h1m2 0h1m1 0h1m1 0h1"/></svg>
+<div>掃描打開</div></div>
+</header>
+<main>
+  <section class="steps">
+    <h2><span class="no">1</span>三步驟就會用</h2>
+    <svg viewBox="0 0 640 330" role="img" aria-label="三步驟：選位置、看燈號、查官方確認後再決定">
+      <!-- 手機一：選位置 -->
+      <use href="#mph" x="10" y="0" width="190" height="300"/>
+      <rect class="ph-head" x="22" y="14" width="166" height="26" rx="8"/>
+      <text class="t" x="105" y="74" font-size="15" font-weight="700" text-anchor="middle">先選起飛位置</text>
+      <rect class="ph-deep" x="30" y="94" width="150" height="40" rx="8"/>
+      <text class="t-w" x="97" y="119" font-size="12.5" text-anchor="middle" font-family="sans-serif">📍 用我現在的位置</text>
+      <circle class="tap" cx="172" cy="128" r="12"/><circle class="ring" cx="172" cy="128" r="19"/>
+      <rect class="ph-map" x="30" y="150" width="150" height="120" rx="8"/>
+      <path class="ph-zone-r" d="M50 175l40-10 20 30-30 25-35-15z"/>
+      <circle class="ph-pin" cx="130" cy="225" r="9"/>
+      <!-- 手機二：看燈號 -->
+      <use href="#mph" x="225" y="0" width="190" height="300"/>
+      <rect class="ph-head" x="237" y="14" width="166" height="26" rx="8"/>
+      <rect class="ph-red" x="242" y="52" width="156" height="118" rx="10"/>
+      <text class="t-w" x="254" y="78" font-size="13" font-weight="700" font-family="sans-serif">⛔ 暫勿起飛</text>
+      <text class="t-w" x="254" y="102" font-size="15" font-weight="700" font-family="sans-serif">這裡不能直接飛</text>
+      <rect class="ph-sum" x="252" y="114" width="136" height="44" rx="6"/>
+      <rect class="ph-amber" x="242" y="180" width="156" height="90" rx="10"/>
+      <text class="t-d" x="254" y="206" font-size="13" font-weight="700" font-family="sans-serif">⚠️ 先確認再飛</text>
+      <text class="t-d" x="254" y="230" font-size="12" font-family="sans-serif">看原因、確認後</text>
+      <text class="t-d" x="254" y="252" font-size="12" font-family="sans-serif">再決定飛不飛</text>
+      <!-- 手機三：對官方 -->
+      <use href="#mph" x="440" y="0" width="190" height="300"/>
+      <rect class="ph-head" x="452" y="14" width="166" height="26" rx="8"/>
+      <rect class="ph-btn" x="460" y="58" width="150" height="38" rx="8"/>
+      <text class="t" x="535" y="82" font-size="13" text-anchor="middle">查民航局官方圖台</text>
+      <rect class="ph-btn" x="460" y="106" width="150" height="38" rx="8"/>
+      <text class="t" x="535" y="130" font-size="13" text-anchor="middle">查氣象署警特報</text>
+      <g class="ring"><rect x="454" y="52" width="162" height="98" rx="12"/></g>
+      <g font-size="12">
+        <rect class="ph-btn" x="462" y="172" width="16" height="16" rx="3"/><path class="arrow" d="M465 180l4 4 7-9"/><text class="t" x="486" y="185">官方圖台看過了</text>
+        <rect class="ph-btn" x="462" y="202" width="16" height="16" rx="3"/><path class="arrow" d="M465 210l4 4 7-9"/><text class="t" x="486" y="215">警特報看過了</text>
+        <rect class="ph-btn" x="462" y="232" width="16" height="16" rx="3"/><path class="arrow" d="M465 240l4 4 7-9"/><text class="t" x="486" y="245">場地、返航設好了</text>
+      </g>
+      <!-- 箭頭 -->
+      <path class="arrow" d="M203 150h18m-7-7l7 7-7 7"/>
+      <path class="arrow" d="M418 150h18m-7-7l7 7-7 7"/>
+      <g class="t" font-size="18" font-weight="700" text-anchor="middle">
+        <text x="105" y="324">① 選位置</text><text x="320" y="324">② 看燈號</text><text x="535" y="324">③ 查官方再決定</text>
+      </g>
+    </svg>
+    <p class="tip1"><b>第一次用：</b>到「氣象」選你的機型（風的門檻照機型算）；清單沒有就選「其他，自己填」，照說明書填抗風上限。</p>
+  </section>
+  <section>
+    <h2><span class="no">2</span>看燈號</h2>
+    <div class="lights">
+      <div class="l red"><b>⛔ 暫勿起飛</b>在禁飛範圍裡、離邊界比定位誤差還近、天黑、風達到機型上限</div>
+      <div class="l yel"><b>⚠️ 有限制，先確認再飛</b>高度限制、要申請、國家公園、旁邊就是管制區、天氣</div>
+      <div class="l yel"><b>⚠️ 資料不足，先別起飛</b>圖資或氣象沒讀到、太舊：確認網路，有「重新讀取」就按，沒有就關掉重開</div>
+      <div class="l yel"><b>⚠️ 初步檢查完成，還要人工確認</b>沒有優先顯示的限制；下面的原因仍要看完，再查官方圖台和警特報</div>
+      <div class="l nogreen"><b>不會亮綠燈</b>這不是飛行許可。標題只寫最要緊的一件，下面原因都要看完；起飛前一定查<b style="display:inline">民航局官方圖台</b>和<b style="display:inline">氣象署警特報</b>。</div>
+    </div>
+  </section>
+  <section>
+    <h2><span class="no">3</span>加到手機主畫面（像 App 一樣用）</h2>
+    <div class="home">
+      <div class="os"><h3>iPhone（Safari）</h3>
+        <div class="flow">
+          <span class="chip"><svg viewBox="0 0 20 20"><path class="ic" d="M10 13V3M6 7l4-4 4 4M5 10v7h10v-7"/></svg>分享</span><span class="to">→</span>
+          <span class="chip"><svg viewBox="0 0 20 20"><rect class="ic" x="3" y="3" width="14" height="14" rx="3"/><path class="ic" d="M10 6.5v7M6.5 10h7"/></svg>加入主畫面</span><span class="to">→</span>
+          <span class="chip">加入</span>
+        </div>
+        <p>沒看到分享鈕，先點「⋯」再點「分享」。有「打開為網頁 App」就保持開啟。</p></div>
+      <div class="os"><h3>Android（Chrome）</h3>
+        <div class="flow">
+          <span class="chip"><svg viewBox="0 0 20 20"><circle cx="10" cy="4" r="1.6" fill="#1769aa"/><circle cx="10" cy="10" r="1.6" fill="#1769aa"/><circle cx="10" cy="16" r="1.6" fill="#1769aa"/></svg>右上</span><span class="to">→</span>
+          <span class="chip">安裝並建立捷徑</span><span class="to">→</span>
+          <span class="chip">安裝</span>
+        </div>
+        <p>有的版本寫「加到主畫面」或「安裝應用程式」。三星瀏覽器：☰ → 新增頁面至 → 主螢幕。</p></div>
+    </div>
+    <p style="margin:6px 0 0;font-size:13.5px;color:#50636d">請在首頁加；從 LINE 點開的，先改用 Safari／Chrome 打開。</p>
+  </section>
+  <div class="off"><b>出門前：</b>有網路時從主畫面圖示打開一次，確認最下面寫「這台裝置已經存好離線用的圖資」，<b>而且沒有「圖資不能當準」的警告</b>；建議開飛航模式再試一次。</div>
+  <p class="priv">位置會送到哪裡：打地名會把文字送到 OpenStreetMap；看得出是座標的在手機裡解析，不送出去。查氣象會把約略位置（約 1 公里）送到 Open-Meteo；底圖向國土測繪中心抓。「查民航局官方圖台」和複製的摘要含精確座標，勤務使用請留意。</p>
+</main>
+<footer>
+  <span>完整圖解說明：打開後點右上「❓ 使用說明」<br>資料：交通部民用航空局、Open-Meteo、© OpenStreetMap 貢獻者</span>
+  <span style="text-align:right"><b>【僅供非商業用途使用，不得商用】</b><br>本工具不核發飛行許可，以官方公告為準</span>
+</footer>
+</body>
+</html>

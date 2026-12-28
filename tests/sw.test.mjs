@@ -8,6 +8,8 @@ import { goodFeature, sha256hex } from '../web/logic.js';
 const SCOPE = 'https://x.github.io/r/';
 const CODE = readFileSync(new URL('../web/sw.js', import.meta.url), 'utf8');
 const keyOf = r => typeof r === 'string' ? r : r.url;
+const HELP_HEAD = v => `<!doctype html>\n<html lang="zh-Hant">\n<head>\n<meta charset="utf-8">\n<meta name="help-version" content="${v}">\n`;
+const HELP_OK = HELP_HEAD(13) + '</head><svg></svg>說明';
 
 // 每個測試一套乾淨的環境：快取、網路、事件
 function world() {
@@ -18,7 +20,9 @@ function world() {
     async put(r, res) { if (this.fail) throw new Error('QuotaExceededError'); this.m.set(keyOf(r), res.clone()); }
     async delete(r) { return this.m.delete(keyOf(r)); }
     async keys() { if (this.gate) { const g = this.gate; this.gate = null; await g; } return [...this.m.keys()].map(url => ({ url })); }
-    async addAll(list) { for (const u of list) this.m.set(new URL(u, SCOPE).href, new Response(w.page ?? '<script src="app.js?v=12">')); }
+    // 說明頁另外給（w.help），其他網址都給 w.page
+    async addAll(list) { for (const u of list) { const href = new URL(u, SCOPE).href;
+      this.m.set(href, new Response(href === SCOPE + 'help.html' ? w.help ?? HELP_OK : href === SCOPE + 'help.css' ? 'body{}' : w.page ?? '<script src="app.js?v=13">')); } }
   }
   const caches = {
     async open(k) { if (!stores.has(k)) stores.set(k, new Store()); return stores.get(k); },
@@ -53,7 +57,7 @@ test('換程式版本：圖資和完整清單搬過來，舊程式清掉，別�
   await old.put(SCOPE + 'app.js', new Response('old app'));
   await (await w.caches.open('someone-else')).put('k', new Response('keep'));
   await w.run('install'); await w.run('activate');
-  assert.deepEqual((await w.caches.keys()).sort(), ['someone-else', 'tccfddrone-preflight-data', 'tccfddrone-preflight-shell-12']);
+  assert.deepEqual((await w.caches.keys()).sort(), ['someone-else', 'tccfddrone-preflight-data', 'tccfddrone-preflight-shell-13']);
   const data = await w.data();
   assert.ok(await data.match(SCOPE + 'data/a.geojson'));
   assert.ok(await data.match(SCOPE + 'data/status.json?complete=1'));
@@ -202,6 +206,8 @@ test('程式的版本號：index.html、app.js 的 import、sw.js 的快取清�
   const v = read('index.html').match(/app\.js\?v=(\d+)/)[1];
   assert.match(read('app.js'), new RegExp(`from './logic\\.js\\?v=${v}'`));
   assert.ok(CODE.includes(`'app.js?v=${v}'`) && CODE.includes(`'logic.js?v=${v}'`) && CODE.includes(`'shell-${v}'`));
+  assert.ok(CODE.includes(`const V = '${v}'`) && CODE.includes(`'help.html', 'help.css'`));
+  assert.match(read('help.html'), new RegExp(`<meta name="help-version" content="${v}">`));
 });
 
 test('兩份清單都看：一般清單舊、沒寫摘要，完整版清單新、有摘要，錯配的檔照樣擋下', async () => {
@@ -221,20 +227,20 @@ test('部署中途拿到舊網頁：不存進離線快取；安裝時網頁版�
   await w.run('install');
   w.net = async () => new Response('<script src="app.js">', { status: 200 });
   await w.get(SCOPE + 'index.html');
-  assert.match(await (await (await w.caches.open('tccfddrone-preflight-shell-12')).match(SCOPE + 'index.html')).text(), /app\.js\?v=12/);
+  assert.match(await (await (await w.caches.open('tccfddrone-preflight-shell-13')).match(SCOPE + 'index.html')).text(), /app\.js\?v=13/);
   const w2 = world(); w2.page = '<script src="app.js">';
   await assert.rejects(w2.run('install'));
-  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-12'));
+  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-13'));
 });
 
-test('安裝失敗不動到已經在用的離線程式；v=120 不算 v=12', async () => {
+test('安裝失敗不動到已經在用的離線程式；v=130 不算 v=13', async () => {
   const w = world();
   await w.run('install');
-  const shell = await w.caches.open('tccfddrone-preflight-shell-12');
-  await shell.put(SCOPE + 'app.js?v=12', new Response('在用的程式'));
-  w.page = '<script src="app.js?v=120">';
+  const shell = await w.caches.open('tccfddrone-preflight-shell-13');
+  await shell.put(SCOPE + 'app.js?v=13', new Response('在用的程式'));
+  w.page = '<script src="app.js?v=130">';
   await assert.rejects(w.run('install'));
-  assert.equal(await (await shell.match(SCOPE + 'app.js?v=12')).text(), '在用的程式');
+  assert.equal(await (await shell.match(SCOPE + 'app.js?v=13')).text(), '在用的程式');
   assert.ok(!(await w.caches.keys()).some(k => k.endsWith('-installing')));
 });
 
@@ -251,33 +257,33 @@ test('清單上摘要是全零（更新程式知道內容對不上）：算不�
   assert.equal(r.headers.get('X-Offline'), '1');
 });
 
-test('網頁版本看真的 <script src>：v=12-beta、註解裡的 v=12 都不算', async () => {
-  for (const page of ['<script src="app.js?v=12-beta" type="module">', '<!-- app.js?v=12 --><script src="app.js?v=9" type="module">', '<p>app.js?v=12</p>']) {
+test('網頁版本看真的 <script src>：v=13-beta、註解裡的 v=13 都不算', async () => {
+  for (const page of ['<script src="app.js?v=13-beta" type="module">', '<!-- app.js?v=13 --><script src="app.js?v=9" type="module">', '<p>app.js?v=13</p>']) {
     const w = world(); w.page = page;
     await assert.rejects(w.run('install'), undefined, page);
   }
-  const ok = world(); ok.page = '<!-- 註解 --><script src="./app.js?v=12" type="module"></script>';
+  const ok = world(); ok.page = '<!-- 註解 --><script src="./app.js?v=13" type="module"></script>';
   await ok.run('install');
 });
 
 test('同一版的離線程式已經在：再裝一次不覆寫；第一次裝搬到一半失敗，搬了一半的新快取刪掉', async () => {
   const w = world();
   await w.run('install');
-  const shell = await w.caches.open('tccfddrone-preflight-shell-12');
-  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=12">在用的網頁'));
-  w.page = '<script src="app.js?v=12">新抓的網頁';
+  const shell = await w.caches.open('tccfddrone-preflight-shell-13');
+  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=13">在用的網頁'));
+  w.page = '<script src="app.js?v=13">新抓的網頁';
   await w.run('install');
   assert.match(await (await shell.match(SCOPE + 'index.html')).text(), /在用的網頁/);
   const w2 = world();
   const open = w2.caches.open.bind(w2.caches);
-  w2.caches.open = async k => { const s = await open(k); if (k === 'tccfddrone-preflight-shell-12') s.fail = true; return s; };
+  w2.caches.open = async k => { const s = await open(k); if (k === 'tccfddrone-preflight-shell-13') s.fail = true; return s; };
   await assert.rejects(w2.run('install'));
-  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-12'));
+  assert.ok(!(await w2.caches.keys()).includes('tccfddrone-preflight-shell-13'));
 });
 
 test('網頁版本：data-src、根目錄的 /app.js、同時載入舊版都不算', async () => {
-  for (const page of ['<script data-src="app.js?v=12"></script>', '<script src="app.js?v=9" data-src="app.js?v=12"></script>',
-    '<script src="/app.js?v=12"></script>', '<script src="app.js?v=12"></script><script src="app.js?v=9"></script>']) {
+  for (const page of ['<script data-src="app.js?v=13"></script>', '<script src="app.js?v=9" data-src="app.js?v=13"></script>',
+    '<script src="/app.js?v=13"></script>', '<script src="app.js?v=13"></script><script src="app.js?v=9"></script>']) {
     const w = world(); w.page = page;
     await assert.rejects(w.run('install'), undefined, page);
   }
@@ -285,32 +291,32 @@ test('網頁版本：data-src、根目錄的 /app.js、同時載入舊版都不�
 
 test('之前裝到一半留下的同版快取：再裝時補齊缺的，已經有的不覆寫', async () => {
   const w = world();
-  const shell = await w.caches.open('tccfddrone-preflight-shell-12');
-  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=12">在用的網頁'));
+  const shell = await w.caches.open('tccfddrone-preflight-shell-13');
+  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=13">在用的網頁'));
   await w.run('install');
   assert.match(await (await shell.match(SCOPE + 'index.html')).text(), /在用的網頁/);
-  assert.ok(await shell.match(SCOPE + 'app.js?v=12'));
+  assert.ok(await shell.match(SCOPE + 'app.js?v=13'));
 });
 
 test('網頁版本：沒加引號的舊版 src、藏在別的屬性值裡的 src 都看得出來', async () => {
-  for (const page of ['<script src="app.js?v=12"></script><script src=app.js></script>',
-    `<script title=' src="app.js?v=12"' src='app.js?v=9'></script>`]) {
+  for (const page of ['<script src="app.js?v=13"></script><script src=app.js></script>',
+    `<script title=' src="app.js?v=13"' src='app.js?v=9'></script>`]) {
     const w = world(); w.page = page;
     await assert.rejects(w.run('install'), undefined, page);
   }
-  const ok = world(); ok.page = '<script type=module src=app.js?v=12></script>';
+  const ok = world(); ok.page = '<script type=module src=app.js?v=13></script>';
   await ok.run('install');
 });
 
 test('網頁版本：網址前後的空白、不是 script 的標籤、藏在別的標籤屬性裡的 script 都看得出來', async () => {
-  for (const page of ['<script type="module" src="app.js?v=12"></script><script type="module" src=" app.js?v=10 "></script>',
-    '<script-example src="app.js?v=12"></script-example>',
-    `<div title='<script src=app.js?v=12>'></div>`,
-    '<script>document.write("<script src=app.js?v=12>")</script>']) {
+  for (const page of ['<script type="module" src="app.js?v=13"></script><script type="module" src=" app.js?v=10 "></script>',
+    '<script-example src="app.js?v=13"></script-example>',
+    `<div title='<script src=app.js?v=13>'></div>`,
+    '<script>document.write("<script src=app.js?v=13>")</script>']) {
     const w = world(); w.page = page;
     await assert.rejects(w.run('install'), undefined, page);
   }
-  for (const page of ['<script src=" app.js?v=12 "></script>', '<style>p{}</style><script src="app.js?v=12"></script>']) {
+  for (const page of ['<script src=" app.js?v=13 "></script>', '<style>p{}</style><script src="app.js?v=13"></script>']) {
     const ok = world(); ok.page = page;
     await ok.run('install');
   }
@@ -322,7 +328,7 @@ test('真的 index.html 通過離線程式的版本檢查', async () => {
 });
 
 test('網頁版本：照瀏覽器規則找 </script> 結尾、註解和 <!-- 裡的 <script>，藏起來的舊版都看得出來', async () => {
-  const cur = '<script src="app.js?v=12"></script>', v10 = '<script src="app.js?v=10"></script>';
+  const cur = '<script src="app.js?v=13"></script>', v10 = '<script src="app.js?v=10"></script>';
   for (const page of [
     cur + '<script type="application/json">"</script-example><style>"</script>' + v10,   // Codex 給的反例
     cur + '<script><!--<script>"</script><!--"</script>' + v10 + '-->',                // <!-- 裡又遇到 <script
@@ -346,11 +352,82 @@ test('網頁版本：照瀏覽器規則找 </script> 結尾、註解和 <!-- 裡
 test('同一版的離線快取裡存著不合格的網頁：再裝時換成剛確認過的這份，其他檔案照樣不覆寫', async () => {
   const w = world();
   await w.run('install');
-  const shell = await w.caches.open('tccfddrone-preflight-shell-12');
-  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=12"></script><script>"</script-x><style>"</script><script src="app.js?v=10"></script>'));
+  const shell = await w.caches.open('tccfddrone-preflight-shell-13');
+  await shell.put(SCOPE + 'index.html', new Response('<script src="app.js?v=13"></script><script>"</script-x><style>"</script><script src="app.js?v=10"></script>'));
   await shell.put(SCOPE + 'style.css', new Response('在用的樣式'));
-  w.page = '<script src="app.js?v=12"></script>新抓的網頁';
+  w.page = '<script src="app.js?v=13"></script>新抓的網頁';
   await w.run('install');
   assert.match(await (await shell.match(SCOPE + 'index.html')).text(), /新抓的網頁/);
   assert.equal(await (await shell.match(SCOPE + 'style.css')).text(), '在用的樣式');
+});
+
+test('使用說明頁：真的 help.html 裝得起來、沒網路也打得開', async () => {
+  const w = world(); w.page = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  w.help = readFileSync(new URL('../web/help.html', import.meta.url), 'utf8');
+  await w.run('install'); await w.run('activate');
+  const r = await w.get(SCOPE + 'help.html');
+  assert.equal(r.headers.get('X-Offline'), '1');
+  assert.match(await r.text(), /使用說明/);
+});
+
+test('使用說明頁：舊版、沒標版本、標記藏在註解或文字裡、多一個別種寫法的標記，都不裝', async () => {
+  const body = '</head><body>說明</body>';
+  for (const help of [
+    HELP_HEAD(12) + body, HELP_HEAD(130) + body, HELP_HEAD('13 ') + body, '<p>沒標版本</p>',
+    HELP_HEAD(13).replace('<meta name="help-version" content="13">', '<!-- <meta name="help-version" content="13"> -->') + body,   // 只在註解裡
+    '<!doctype html>\n<html lang="zh-Hant">\n<head>\n<meta charset="utf-8">\n<title><meta name="help-version" content="13"></title>\n' + body,   // 只在標題文字裡
+    HELP_HEAD(13) + '<meta content="12" name="help-version">' + body,          // 屬性順序相反的舊版
+    HELP_HEAD(13) + "<meta name='help-version' content='12'>" + body,          // 單引號的舊版
+    HELP_HEAD(13) + '<META NAME="HELP-VERSION" CONTENT="12">' + body,          // 大寫的舊版
+    HELP_HEAD(13) + HELP_HEAD(13) + body,                                       // 兩個一樣的
+    '\n' + HELP_HEAD(13) + body,                                                // 開頭多了東西
+  ]) {
+    const w = world(); w.help = help;
+    await assert.rejects(w.run('install'), undefined, help);
+  }
+  const crlf = world(); crlf.help = '\uFEFF' + HELP_OK.replace(/\n/g, '\r\n');   // Windows 換行、BOM 照樣認得
+  await crlf.run('install');
+});
+
+test('使用說明頁：上網時抓到舊版不存，已經存好的不被蓋掉；新版才換上', async () => {
+  const w = world();
+  await w.run('install');
+  w.net = async () => new Response(HELP_HEAD(12) + '舊說明', { status: 200 });
+  await w.get(SCOPE + 'help.html');
+  w.net = async () => { throw new TypeError('offline'); };
+  assert.equal(await (await w.get(SCOPE + 'help.html')).text(), HELP_OK);
+  w.net = async () => new Response(HELP_OK + '新說明', { status: 200 });
+  await w.get(SCOPE + 'help.html');
+  w.net = async () => { throw new TypeError('offline'); };
+  assert.match(await (await w.get(SCOPE + 'help.html')).text(), /新說明/);
+});
+
+test('使用說明頁：網址後面帶 ?x、#y，沒網路也打得開；上網時存的也是同一份', async () => {
+  const w = world();
+  await w.run('install');
+  for (const u of ['help.html?x', 'help.html?from=line', 'help.html#home']) {
+    const r = await w.get(SCOPE + u);
+    assert.equal(r.headers.get('X-Offline'), '1', u);
+    assert.equal(await r.text(), HELP_OK, u);
+  }
+  w.net = async () => new Response(HELP_OK + '新說明', { status: 200 });
+  await w.get(SCOPE + 'help.html?utm=1');
+  w.net = async () => { throw new TypeError('offline'); };
+  assert.match(await (await w.get(SCOPE + 'help.html')).text(), /新說明/);
+  assert.equal(await (await w.get(SCOPE + 'help.css')).text(), 'body{}');
+  // 別的資料夾裡同名的 help.html 不算說明頁
+  await assert.rejects(w.get(SCOPE + 'sub/help.html'));
+});
+
+test('使用說明頁的規則只用在說明頁：主頁標了說明版本也不算', async () => {
+  const w = world(); w.page = HELP_OK;
+  await assert.rejects(w.run('install'));
+});
+
+test('同一版快取裡存著不合格的說明頁：重裝時換成這次確認過的', async () => {
+  const w = world();
+  const shell = await w.caches.open('tccfddrone-preflight-shell-13');
+  await shell.put(SCOPE + 'help.html', new Response('<p>壞掉的說明</p>'));
+  await w.run('install');
+  assert.equal(await (await shell.match(SCOPE + 'help.html')).text(), HELP_OK);
 });

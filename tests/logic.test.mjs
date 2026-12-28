@@ -1,7 +1,7 @@
 // node --test tests/logic.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeVersion, between, blocks, daylight, freshness, goodFeature, headline, judge, judgeWeather, looksLikeCoords, overall, parseCoords, placeRows, searchText, searchURL, sunTimes, telHref, tidyWeather, twDate, weatherURL } from '../web/logic.js';
+import { activeVersion, between, blocks, daylight, freshness, goodFeature, headline, judge, judgeWeather, looksLikeCoords, overall, parseCoords, placeRows, searchPlan, searchText, searchURL, whereText, EDGE_MIN_M, sunTimes, telHref, tidyWeather, twDate, weatherURL } from '../web/logic.js';
 
 const at = s => new Date(s + '+08:00');
 const src = (o = {}) => ({
@@ -348,4 +348,62 @@ test('舊清單的版本沒記編輯時間：官方在上次成功之後又改�
   assert.equal(freshness(src, now).level, 'bad');
   src.announced[0].edited = '2026-12-26T03:00:00+08:00';
   assert.equal(freshness(src, now).level, 'warn');
+});
+
+test('搜尋框：確定的座標才定位，其他像座標的都不送去外部地名搜尋', () => {
+  const at = { lat: 24.137, lng: 121.276 };
+  for (const t of ['24.137, 121.276', '121.276,24.137', '座標：24.137, 121.276', '位置：北緯24度08分13.2秒 東經121度16分33.6秒',
+    '24.137°121.276°', '+24.137, +121.276', '24°08.22′,121°16.56′', '24°08.22′ 121°16.56′', '位置：24.\u200b13700 121.\u200b27600'])
+    assert.equal(searchPlan(t).go?.lat.toFixed(3), '24.137', t);
+  assert.ok(searchPlan('24°08′ 121°16′').go, '度分中間只有空白也認得');
+  // 這個 App 摘要的位置行：定位誤差一起帶回來，另外多一點 pad；舊版五位小數的 pad 比較大
+  assert.deepEqual(searchPlan('位置：24.137000, 121.276000（定位誤差約 100 公尺）'), { go: { ...at, accuracy: 100, pad: 0.1, digits: 6 } });
+  assert.deepEqual(searchPlan('24.13700, 121.27600（手動選的位置）'), { go: { ...at, pad: 1.5, digits: 5 } });
+  assert.deepEqual(searchPlan('位置：24.13700, 121.27600（定位誤差約 10 公尺）'), { go: { ...at, accuracy: 10, pad: 1.5, digits: 5 } });
+  for (const t of [
+    // 負號、南緯、西經、方位衝突、多出來的數字、只貼一半的度分、道路里程寫法：不自己定位
+    '-24.13700, 121.27600', '南緯24.13700, 121.27600', 'S24.137,121.276E', 'N24.137,121.276W', '西經121.276, 24.137', '1024.137,121.276',
+    '位置：24.137, 121.276 / 25.05000/121.50000', '座標 24.137,121.276 和 N25.052 E121.562', '24.13700, 121.27600（定位誤差約 abc 公尺）',
+    '121°24.137', '位置：121°24.137', '121度16.560', '24+121', '位置：24+121',
+    // 混著文字、別的寫法：看不懂也不送出去
+    '起飛點 121.276,24.137 這裡', '座標：35.6895, 139.6917（東京）', '大概在 24.13700 附近', '位置 N24 08 13 E121 16 34', '座標：N240813 E1211634',
+    '座標：２４。１３７００，１２１。２７６００', '２４。１３７００，１２１。２７６００', '座標：24,13700 121,27600', 'TWD97 X: 278000 Y: 2670000', '278000 2670000',
+    'https://maps.google.com/?q=24%2E13700%2C121%2E27600', '座標：24.13/121.27', '座標：24.13-121.27', 'N24.13 E121.27（手動）', '24 08 13 121 16 34',
+    `位置：24°08′13″N 121°16′34″E（手動）`, '24、13700 121、27600', '位置：24、13700 121、27600', '24 13700 121 27600', '起飛點：24 13700 121 27600',
+    '24·13700 121·27600', '２４・１３７００ １２１・２７６００', '7QP347PG+RC', '47PG+RC 台北', '我在 24 13700 121 27600'])
+    assert.deepEqual(searchPlan(t), { block: true }, t);
+  // 一般地名、道路里程、85°C、門牌、郵遞區號、出口編號：照常搜尋
+  for (const t of ['武嶺', '台64線', '101大樓', '中山路 24 121 號', '八里左岸 2.5 公里處', '台8線 24.137 公里處', '國道1號 121.276K', '國道1號 121.276KM',
+    '台14甲線 14.500K', '85°C', '85℃ 台北店', '85度C台北店', '台中市北區 85°C', 'W Hotel 台北', '經緯科技', '台北車站 S1 出口', '台北101, 89樓',
+    '100006 台北市中正區重慶南路一段122號', '台中市西屯區台灣大道3段99號12樓之1 2室'])
+    assert.deepEqual(searchPlan(t), { send: true }, t);
+});
+
+test('摘要的位置行貼回來、再複製、再貼回來：原本是紅燈的一直是紅燈（v12 舊摘要也一樣）', () => {
+  const F = [box('restricted', 'SFC', 121.05)], lat = 24.05, mPerDeg = 111320 * Math.cos(lat * Math.PI / 180);
+  const edge = h => h.pad ? Math.max(h.accuracy ?? 0, EDGE_MIN_M) + h.pad : h.accuracy ?? 0;   // 跟 app.js 的 edgeOf 一樣
+  // v12 真正的寫法：五位小數、誤差四捨五入
+  const v12 = (la, ln, acc) => `位置：${la.toFixed(5)}, ${ln.toFixed(5)}` + (acc ? `（定位誤差約 ${Math.round(acc)} 公尺）` : '（手動選的位置）');
+  let checked = 0;
+  // 在邊界門檻附近掃過去（含第五輪的反例：手動 9.68 公尺、誤差 30.49 公尺離 30.31 公尺）
+  for (const acc of [undefined, 9.99, 10, 12.3, 30.49, 100]) {
+    const limit = Math.max(acc ?? 0, EDGE_MIN_M);
+    for (let d = limit - 1.6; d <= limit; d += 0.013) for (const dy of [0, 0.0000031, 0.0000049]) {
+      const lng = 121.05 - d / mPerDeg, la = lat + dy;
+      if (judge([lng, la], F, ['ok'], acc ?? 0).light !== 'red') continue;
+      for (const first of [v12(la, lng, acc), '位置：' + whereText(la, lng, acc)]) {
+        let line = first;
+        for (let round = 1; round <= 3; round++) {   // 貼回 → 再複製 → 再貼回 …
+          const { go } = searchPlan(line);
+          assert.ok(go, line);
+          assert.equal(judge([go.lng, go.lat], F, ['ok'], edge(go)).light, 'red', `${first} 第 ${round} 次貼回`);
+          const next = '位置：' + whereText(go.lat, go.lng, go.accuracy, go.digits);
+          if (round > 1) assert.equal(next, line, '反覆貼不會一直變');
+          line = next; checked++;
+        }
+      }
+    }
+  }
+  assert.ok(checked > 500, `掃了 ${checked} 次`);
+  assert.equal(whereText(24.05, 121.0495, 12.3), '24.050000, 121.049500（定位誤差約 13 公尺）');
 });

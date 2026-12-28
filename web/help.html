@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="help-version" content="13">
+<!-- 上面那行是說明頁的版本（跟 sw.js 的 V 一樣），離線程式只存這一版；開頭這五行要一字不差，版本標記整頁只能有一個 -->
+<!-- 說明頁不跑任何程式，只載入自己網站的樣式和圖示 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>使用說明｜空域小幫手</title>
+<meta name="theme-color" content="#14323f">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<!-- 重複用到的圖：App 圖示、小手機外框 -->
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="ico" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#14323f"/><g fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round"><path d="M170 170l172 172M342 170L170 342"/><circle cx="150" cy="150" r="52"/><circle cx="362" cy="150" r="52"/><circle cx="150" cy="362" r="52"/><circle cx="362" cy="362" r="52"/></g><circle cx="256" cy="256" r="40" fill="#ffc34d"/></symbol>
+  <symbol id="mph" viewBox="0 0 200 360"><rect class="ph-body" x="4" y="4" width="192" height="352" rx="28"/><rect class="ph-screen" x="12" y="12" width="176" height="336" rx="21"/></symbol>
+</svg>
+
+<header>
+  <h1>空域小幫手・使用說明</h1>
+  <a href="./">← 回到空域小幫手</a>
+</header>
+
+<main>
+<nav aria-label="說明目錄">
+  <p class="lead"><b>起飛前打開它，選好位置，看燈號，再對一下官方資料。</b>下面每一段都有圖，照著看就會用。</p>
+  <div class="tabs"><a href="#iphone">iPhone 加到主畫面</a><a href="#android">Android 加到主畫面</a></div>
+  <ul class="toc">
+    <li><a href="#start">① 三步驟上手</a></li>
+    <li><a href="#place">② 選起飛位置</a></li>
+    <li><a href="#card">③ 看懂判斷卡</a></li>
+    <li><a href="#lights">④ 紅燈、黃燈</a></li>
+    <li><a href="#reasons">⑤ 原因和電話</a></li>
+    <li><a href="#check">⑥ 確認和複製</a></li>
+    <li><a href="#map">⑦ 地圖和圖層</a></li>
+    <li><a href="#weather">⑧ 氣象和機型</a></li>
+    <li><a href="#data">⑨ 圖資日期</a></li>
+    <li><a href="#home">⑩ 加到主畫面</a></li>
+    <li><a href="#offline">⑪ 沒訊號時</a></li>
+    <li><a href="#faq">⑫ 常見問題</a></li>
+  </ul>
+</nav>
+
+<!-- ① 三步驟 -->
+<section id="start">
+  <h2><span class="no">1</span>三步驟上手</h2>
+  <figure class="pic">
+    <svg viewBox="0 0 640 330" role="img" aria-label="三步驟：選位置、看燈號、查官方確認後再決定">
+      <!-- 手機一：選位置 -->
+      <use href="#mph" x="10" y="0" width="190" height="300"/>
+      <rect class="ph-head" x="22" y="14" width="166" height="26" rx="8"/>
+      <text class="t" x="105" y="74" font-size="15" font-weight="700" text-anchor="middle">先選起飛位置</text>
+      <rect class="ph-deep" x="30" y="94" width="150" height="40" rx="8"/>
+      <text class="t-w" x="97" y="119" font-size="12.5" text-anchor="middle" font-family="sans-serif">📍 用我現在的位置</text>
+      <circle class="tap" cx="172" cy="128" r="12"/><circle class="ring" cx="172" cy="128" r="19"/>
+      <rect class="ph-map" x="30" y="150" width="150" height="120" rx="8"/>
+      <path class="ph-zone-r" d="M50 175l40-10 20 30-30 25-35-15z"/>
+      <circle class="ph-pin" cx="130" cy="225" r="9"/>
+      <!-- 手機二：看燈號 -->
+      <use href="#mph" x="225" y="0" width="190" height="300"/>
+      <rect class="ph-head" x="237" y="14" width="166" height="26" rx="8"/>
+      <rect class="ph-red" x="242" y="52" width="156" height="118" rx="10"/>
+      <text class="t-w" x="254" y="78" font-size="13" font-weight="700" font-family="sans-serif">⛔ 暫勿起飛</text>
+      <text class="t-w" x="254" y="102" font-size="15" font-weight="700" font-family="sans-serif">這裡不能直接飛</text>
+      <rect class="ph-sum" x="252" y="114" width="136" height="44" rx="6"/>
+      <rect class="ph-amber" x="242" y="180" width="156" height="90" rx="10"/>
+      <text class="t-d" x="254" y="206" font-size="13" font-weight="700" font-family="sans-serif">⚠️ 先確認再飛</text>
+      <text class="t-d" x="254" y="230" font-size="12" font-family="sans-serif">看原因、確認後</text>
+      <text class="t-d" x="254" y="252" font-size="12" font-family="sans-serif">再決定飛不飛</text>
+      <!-- 手機三：對官方 -->
+      <use href="#mph" x="440" y="0" width="190" height="300"/>
+      <rect class="ph-head" x="452" y="14" width="166" height="26" rx="8"/>
+      <rect class="ph-btn" x="460" y="58" width="150" height="38" rx="8"/>
+      <text class="t" x="535" y="82" font-size="13" text-anchor="middle">查民航局官方圖台</text>
+      <rect class="ph-btn" x="460" y="106" width="150" height="38" rx="8"/>
+      <text class="t" x="535" y="130" font-size="13" text-anchor="middle">查氣象署警特報</text>
+      <g class="ring"><rect x="454" y="52" width="162" height="98" rx="12"/></g>
+      <g font-size="12">
+        <rect class="ph-btn" x="462" y="172" width="16" height="16" rx="3"/><path class="arrow" d="M465 180l4 4 7-9"/><text class="t" x="486" y="185">官方圖台看過了</text>
+        <rect class="ph-btn" x="462" y="202" width="16" height="16" rx="3"/><path class="arrow" d="M465 210l4 4 7-9"/><text class="t" x="486" y="215">警特報看過了</text>
+        <rect class="ph-btn" x="462" y="232" width="16" height="16" rx="3"/><path class="arrow" d="M465 240l4 4 7-9"/><text class="t" x="486" y="245">場地、返航設好了</text>
+      </g>
+      <!-- 箭頭 -->
+      <path class="arrow" d="M203 150h18m-7-7l7 7-7 7"/>
+      <path class="arrow" d="M418 150h18m-7-7l7 7-7 7"/>
+      <g class="t" font-size="18" font-weight="700" text-anchor="middle">
+        <text x="105" y="324">① 選位置</text><text x="320" y="324">② 看燈號</text><text x="535" y="324">③ 查官方再決定</text>
+      </g>
+    </svg>
+  </figure>
+  <ol class="steps">
+    <li><span><b>選位置</b>：按「📍 用我現在的位置」，或在地圖上點一下、搜尋地名。第一次用記得到「氣象」選你的<b>機型</b>，風的判斷才準（見第 8 段）。</span></li>
+    <li><span><b>看燈號和原因</b>：紅色「⛔ 暫勿起飛」就是不能飛；黃色要看下面列的原因，一條一條確認。</span></li>
+    <li><span><b>查官方再決定</b>：點「查民航局官方圖台」「查氣象署警特報」看過、現場也確認過，再決定飛不飛。</span></li>
+  </ol>
+  <p class="tip">這個工具<b>不會亮綠燈</b>，也不是飛行許可。它幫你快速抓出問題，最後還是要看官方資料。</p>
+</section>
+
+<!-- ② 選位置 -->
+<section id="place">
+  <h2><span class="no">2</span>選起飛位置（三種方法）</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 340 600" role="img" aria-label="選位置的三種方法：定位按鈕、點地圖、搜尋框">
+      <clipPath id="scr-place"><rect x="32" y="22" width="276" height="556" rx="30"/></clipPath>
+      <rect class="ph-body" x="20" y="10" width="300" height="580" rx="42"/>
+      <rect class="ph-screen" x="32" y="22" width="276" height="556" rx="30"/>
+      <g clip-path="url(#scr-place)">
+        <rect class="ph-head" x="32" y="22" width="276" height="58"/>
+        <text class="t-w" x="50" y="62" font-size="17" font-weight="700" font-family="sans-serif">空域小幫手</text>
+        <rect class="ph-card" x="44" y="92" width="252" height="148" rx="10"/>
+        <text class="t" x="58" y="124" font-size="18" font-weight="700">先選起飛位置</text>
+        <rect class="ph-line" x="58" y="138" width="210" height="8" rx="4"/><rect class="ph-line" x="58" y="152" width="150" height="8" rx="4"/>
+        <rect class="ph-deep" x="58" y="174" width="180" height="46" rx="8"/>
+        <text class="t-w" x="148" y="203" font-size="15" text-anchor="middle" font-family="sans-serif">📍 用我現在的位置</text>
+        <rect class="ph-btn" x="44" y="254" width="184" height="42" rx="8"/>
+        <text class="t-s" x="56" y="280" font-size="12">搜尋地點，或貼上座標</text>
+        <rect class="ph-btn" x="236" y="254" width="60" height="42" rx="8"/>
+        <text class="t" x="266" y="280" font-size="14" text-anchor="middle">搜尋</text>
+        <rect class="ph-map" x="44" y="310" width="252" height="256" rx="10"/>
+        <path class="ph-sea" d="M44 470q60-30 90 10t70 60 92-20v86H44z"/>
+        <path class="ph-zone-r" d="M70 340l60-12 30 40-40 40-55-20z"/>
+        <path class="ph-zone-p" d="M200 330l70 10-10 60-60-20z"/>
+        <path class="arrow" d="M180 450q30-20 50-60" stroke-dasharray="6 6"/>
+        <circle class="ph-pin" cx="180" cy="452" r="12"/>
+        <circle class="tap" cx="180" cy="452" r="22"/>
+      </g>
+      <!-- 編號 -->
+      <circle class="dot" cx="270" cy="197" r="15"/><text class="dot-t" x="270" y="203" font-size="16" text-anchor="middle">1</text>
+      <circle class="dot" cx="222" cy="470" r="15"/><text class="dot-t" x="222" y="476" font-size="16" text-anchor="middle">2</text>
+      <g class="ring"><rect x="38" y="248" width="264" height="54" rx="12"/></g>
+      <circle class="dot" cx="38" cy="250" r="15"/><text class="dot-t" x="38" y="256" font-size="16" text-anchor="middle">3</text>
+    </svg>
+  </figure>
+  <ol class="steps">
+    <li><span><b>用我現在的位置</b>：手機會問能不能取用位置，請按允許。按下去會顯示「定位中…」，定位好之後按鈕變成「📍 重新定位」，換了地點就再按一次；定位失敗會出現「📍 再定位一次」。重新定位時，上一個位置的結果會先收起來，免得看錯。</span></li>
+    <li><span><b>點地圖</b>：點哪裡，藍色圓點就到哪裡。定位不準時，放大地圖、按住藍點拖到實際起飛的地方。手動選位置後，按鈕會變成「📍 改用我現在的位置」。</span></li>
+    <li><span><b>搜尋</b>：打地名（例如「八里左岸」），在跳出來的清單點對的那一個；或貼上座標（例如 <code>24.137, 121.276</code>，寫成 <code>121.276, 24.137</code> 也認得）。</span></li>
+  </ol>
+  <p class="small"><b>位置會送到哪裡</b>：打地名時，輸入的文字會送到 OpenStreetMap（國外的免費地圖服務）查。貼座標、點地圖，或貼回這個 App 複製的「位置」那一行，都在手機裡處理；看起來像座標但看不懂的，也會盡量留在手機裡。勤務位置要保密時，請只貼標準的經緯度，或直接在地圖上點，不要混其他文字。但查氣象時會把<b>約略位置</b>（約 1 公里）送到 Open-Meteo，地圖也會向國土測繪中心抓你正在看的那一塊底圖。點「查民航局官方圖台」、複製檢查摘要，都會帶<b>精確座標</b>。勤務位置不能外流時請留意。門牌號碼常常找不到，改打附近地標比較準。</p>
+</section>
+
+<!-- ③ 判斷卡 -->
+<section id="card">
+  <h2><span class="no">3</span>看懂判斷卡</h2>
+  <p>選好位置，最上面那張卡就會變色，告訴你結果。</p>
+  <figure class="pic phone">
+    <svg viewBox="0 0 380 470" role="img" aria-label="判斷卡各部分：標籤、標題、座標、摘要四行、作業範圍">
+      <rect class="ph-red" x="10" y="10" width="320" height="450" rx="14"/>
+      <text class="t-w" x="28" y="46" font-size="16" font-weight="700" font-family="sans-serif">⛔ 暫勿起飛</text>
+      <text class="t-w" x="28" y="80" font-size="23" font-weight="700" font-family="sans-serif">這裡不能直接飛</text>
+      <text class="t-w" x="28" y="106" font-size="12" font-family="sans-serif">25.07000, 121.55000（手動選的位置）</text>
+      <rect class="ph-sum" x="24" y="120" width="292" height="140" rx="8"/>
+      <g class="t-w" font-size="14" font-family="sans-serif">
+        <text x="38" y="150" font-weight="700">空域</text><text x="86" y="150">⛔ 在禁飛範圍裡</text>
+        <text x="38" y="180" font-weight="700">風</text><text x="86" y="180">最大 3.1／上限 10.7 m/s</text>
+        <text x="38" y="210" font-weight="700">天色</text><text x="86" y="210">日落 17:19（還有 2 小時）</text>
+        <text x="38" y="240" font-weight="700">機型</text><text x="86" y="240">⚠️ 還沒選，先用 10.7</text>
+      </g>
+      <rect class="ph-white" x="268" y="222" width="38" height="28" rx="6"/><text class="t-d" x="287" y="241" font-size="13" text-anchor="middle" font-family="sans-serif">換</text>
+      <text class="t-w" x="28" y="296" font-size="13" font-family="sans-serif">作業範圍</text>
+      <rect class="ph-white" x="92" y="276" width="170" height="32" rx="6"/>
+      <text class="t-d" x="102" y="297" font-size="12" font-family="sans-serif">起飛點 500 公尺內</text><path d="M240 289h12l-6 7z" fill="#14232b"/>
+      <rect class="ph-deep" x="28" y="322" width="186" height="38" rx="8"/>
+      <text class="t-w" x="121" y="346" font-size="13" text-anchor="middle" font-family="sans-serif">📍 改用我現在的位置</text>
+      <path d="M24 376h292" stroke="#fff" stroke-opacity=".35"/>
+      <text class="t-w" x="28" y="404" font-size="14" font-weight="700" font-family="sans-serif">機場禁飛範圍：臺北松山國際機場…</text>
+      <text class="t-w" x="28" y="428" font-size="12" font-family="sans-serif">從地面起就禁飛，沒核准不能飛。</text>
+      <text class="t-w" x="28" y="450" font-size="12" font-family="sans-serif">（往下還有其他原因）</text>
+      <!-- 編號 -->
+      <g font-size="15" text-anchor="middle">
+        <circle class="dot" cx="356" cy="41" r="14"/><text class="dot-t" x="356" y="46">1</text>
+        <circle class="dot" cx="356" cy="74" r="14"/><text class="dot-t" x="356" y="79">2</text>
+        <circle class="dot" cx="356" cy="102" r="14"/><text class="dot-t" x="356" y="107">3</text>
+        <circle class="dot" cx="356" cy="190" r="14"/><text class="dot-t" x="356" y="195">4</text>
+        <circle class="dot" cx="356" cy="292" r="14"/><text class="dot-t" x="356" y="297">5</text>
+        <circle class="dot" cx="356" cy="414" r="14"/><text class="dot-t" x="356" y="419">6</text>
+      </g>
+    </svg>
+    <figcaption>圖上的地點和數字都是示意</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><span><b>標籤</b>：一眼看結論，共四種，下一段有說明。</span></li>
+    <li><span><b>標題</b>：現在最要緊的一件事。</span></li>
+    <li><span><b>座標</b>：你選的位置。用定位的會寫「定位誤差約幾公尺」；在地圖上點的會寫「手動選的位置」。離禁飛範圍的邊界比誤差還近（最少算 10 公尺），就當成已經在裡面。</span></li>
+    <li><span><b>摘要四行</b>：
+      <dl class="feat">
+        <dt>空域</dt><dd>有沒有在禁飛區、限航區、機場、商港、國家公園裡，或很靠近邊界。</dd>
+        <dt>風</dt><dd>「最大 3.1／上限 10.7 m/s」：左邊是接下來 2 小時預報裡最大的風，右邊是你機型的抗風上限。</dd>
+        <dt>天色</dt><dd>離日落還多久；天黑了會直接紅燈，並寫下一次日出時間。</dd>
+        <dt>機型</dt><dd>還沒選時先用清單裡最低的 10.7 m/s，你的飛機可能更低，<b>請選好機型</b>。按「換」直接跳到選機型。</dd>
+      </dl></span></li>
+    <li><span><b>作業範圍</b>：選你預計飛多遠（只看起飛點、500 公尺、1、2、3 公里，一開始是 500 公尺），範圍內的管制區會列出來提醒你。有比較要緊的事（例如天黑）時，標題會先寫那一件；附近有管制區也<b>不會因此把起飛點判成紅燈</b>。地圖上不會畫出這個範圍，這也不代表整條航線檢查過了，航線要自己另外確認。</span></li>
+    <li><span><b>原因清單</b>：為什麼是這個燈號，一條一條寫清楚（見第 5 段）。</span></li>
+  </ol>
+  <p class="small">卡片上偶爾會多一行粗體字（例如「現在離線，用的是這台裝置裡存的圖資」「圖資要注意」），旁邊有「重新讀取」按鈕：恢復網路後按它，會重抓網站上的圖資和氣象。新的氣象還沒抓到前，原本的強風警告會留著。</p>
+</section>
+
+<!-- ④ 燈號 -->
+<section id="lights">
+  <h2><span class="no">4</span>紅燈、黃燈是什麼意思</h2>
+  <figure class="pic">
+    <svg viewBox="0 0 640 210" role="img" aria-label="判斷卡只有紅色和黃色，沒有綠色">
+      <rect class="ph-red" x="10" y="10" width="190" height="120" rx="12"/>
+      <text class="t-w" x="24" y="44" font-size="17" font-weight="700" font-family="sans-serif">⛔ 暫勿起飛</text>
+      <text class="t-w" x="24" y="76" font-size="13" font-family="sans-serif">禁飛範圍、天黑、</text>
+      <text class="t-w" x="24" y="98" font-size="13" font-family="sans-serif">風達到上限</text>
+      <rect class="ph-amber" x="225" y="10" width="190" height="120" rx="12"/>
+      <text class="t-d" x="239" y="44" font-size="17" font-weight="700" font-family="sans-serif">⚠️ 黃燈（三種）</text>
+      <text class="t-d" x="239" y="76" font-size="13" font-family="sans-serif">看標籤寫哪一種，</text>
+      <text class="t-d" x="239" y="98" font-size="13" font-family="sans-serif">照原因一條條確認</text>
+      <rect class="ph-card" x="440" y="10" width="190" height="120" rx="12"/>
+      <circle cx="535" cy="62" r="30" fill="#2f9e44" opacity=".35"/>
+      <path d="M512 39l46 46M558 39l-46 46" stroke="#b3201b" stroke-width="7" stroke-linecap="round"/>
+      <text class="t" x="535" y="118" font-size="14" font-weight="700" text-anchor="middle">不會有綠燈</text>
+      <g class="t" font-size="15" font-weight="700" text-anchor="middle">
+        <text x="105" y="160">不要飛</text><text x="320" y="160">確認後再決定</text><text x="535" y="160">最後一定查官方</text>
+      </g>
+      <text class="t-s" x="320" y="196" font-size="13" text-anchor="middle">卡片的顏色就是燈號；地圖上的顏色只是分種類，不是燈號</text>
+    </svg>
+  </figure>
+  <div class="lights">
+    <div class="light red"><b>⛔ 暫勿起飛（紅）</b>在禁飛範圍裡、離邊界比定位誤差還近、天黑了、或風達到機型上限。這時候不要飛。</div>
+    <div class="light yellow"><b>⚠️ 有限制，先確認再飛（黃）</b>例如有高度限制、要先申請、在國家公園、旁邊就是管制範圍、之後會禁飛、可能有雷雨或下雨、能見度差、風偏大、快日落、附近有要塞堡壘。</div>
+    <div class="light yellow"><b>⚠️ 資料不足，先別起飛（黃）</b>圖資還在讀、太久沒更新、或氣象沒拿到。先確認網路，卡片上有「重新讀取」就按一下，沒有就關掉重開。空域先查官方圖台，天候另查氣象署並確認現場。</div>
+    <div class="light yellow"><b>⚠️ 初步檢查完成，還要人工確認（黃）</b>目前沒有要優先顯示的禁飛或限制。下面的原因還是要一條條看完（例如氣象抓了多久、之後幾小時的風），再人工對過官方圖台和警特報。</div>
+    <div class="light none"><b>為什麼沒有綠燈？</b>這個工具不核發飛行許可，也還沒接上氣象署的警特報，所以最好的結果就是「黃燈＋人工確認」。</div>
+  </div>
+  <p class="small">空域、風、天色三項取最嚴的那一個。例如空域沒問題但天黑了，一樣是紅燈；已經確定的紅燈原因會先顯示，就算其他資料還沒讀完。<b>卡片標題只寫最要緊的一件事，其他提醒都在下面的原因清單，要全部看完。</b></p>
+</section>
+
+<!-- ⑤ 原因清單和電話 -->
+<section id="reasons">
+  <h2><span class="no">5</span>原因清單和主管機關電話</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 380 260" role="img" aria-label="原因清單：電話按鈕、可展開的官方說明">
+      <rect class="ph-card" x="10" y="10" width="320" height="240" rx="14"/>
+      <text class="t" x="28" y="44" font-size="15" font-weight="700">縣市禁飛區：○○河濱公園</text>
+      <text class="t" x="28" y="70" font-size="13">從地面起就禁飛，沒核准不能飛。</text>
+      <rect class="ph-btn" x="28" y="86" width="270" height="40" rx="8"/>
+      <text class="t" x="40" y="112" font-size="13">📞 ○○市政府 02-1234-5678</text>
+      <rect class="ph-btn" x="28" y="136" width="270" height="40" rx="8"/>
+      <text class="t" x="40" y="162" font-size="13">📞 ○○市政府 02-1234-5678 轉 123</text>
+      <text class="t" x="28" y="210" font-size="13" text-decoration="underline">▸ 官方說明、有效期間、主管機關</text>
+      <g font-size="15" text-anchor="middle">
+        <circle class="dot" cx="356" cy="131" r="14"/><text class="dot-t" x="356" y="136">1</text>
+        <circle class="dot" cx="356" cy="205" r="14"/><text class="dot-t" x="356" y="210">2</text>
+      </g>
+    </svg>
+  </figure>
+  <ol class="steps">
+    <li><span><b>電話按鈕</b>：官方有留電話的才會出現，按了直接撥。有分機的，有些手機會自動接著撥分機；沒有成功，就接通後自己按分機號碼。</span></li>
+    <li><span><b>點底線字</b>（「管理單位和時段」或「官方說明、有效期間、主管機關」）會展開官方寫的說明，例如什麼時段禁飛、找哪個單位申請。</span></li>
+  </ol>
+  <ul class="small">
+    <li>同一個地方可能同時有好幾項限制，<b>每一條都要看</b>。</li>
+    <li>作業範圍內的管制區會寫最近的禁飛和有條件範圍；有兩處以上時，可以點「作業範圍內全部 N 處」看完整清單。國家公園另外列。附近的管制區只列名稱和距離，沒有電話按鈕，要找主管機關請看官方圖台。</li>
+    <li>國家公園會有「到主管機關網站看怎麼申請」的連結，空拍要另外向管理處申請。</li>
+    <li>寫「之後會禁飛」的，是跨年、升旗這類還沒到日子的短期禁飛，記得看日期。</li>
+  </ul>
+</section>
+
+<!-- ⑥ 人工確認、官方按鈕、複製 -->
+<section id="check">
+  <h2><span class="no">6</span>官方查詢、人工確認、複製摘要</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 380 330" role="img" aria-label="官方圖台和警特報按鈕、起飛前人工確認、複製檢查摘要">
+      <rect class="ph-card" x="10" y="10" width="320" height="310" rx="14"/>
+      <rect class="ph-btn" x="28" y="28" width="140" height="40" rx="8"/><text class="t" x="98" y="53" font-size="13" text-anchor="middle">查民航局官方圖台</text>
+      <rect class="ph-btn" x="178" y="28" width="134" height="40" rx="8"/><text class="t" x="245" y="53" font-size="13" text-anchor="middle">查氣象署警特報</text>
+      <text class="t" x="28" y="104" font-size="13">▾ 起飛前人工確認（勾完也不代表可以飛）</text>
+      <g font-size="12.5">
+        <rect class="ph-btn" x="28" y="120" width="20" height="20" rx="4"/><path class="arrow" d="M32 130l5 5 8-11"/><text class="t" x="58" y="135">已經看過官方圖台，需要的核准都有了</text>
+        <rect class="ph-btn" x="28" y="152" width="20" height="20" rx="4"/><path class="arrow" d="M32 162l5 5 8-11"/><text class="t" x="58" y="167">已經看過警特報，現場風況也確認過</text>
+        <rect class="ph-btn" x="28" y="184" width="20" height="20" rx="4"/><text class="t" x="58" y="199">起降場地、障礙物、返航高度都設定好了</text>
+      </g>
+      <rect class="ph-btn" x="28" y="226" width="140" height="42" rx="8"/><text class="t" x="98" y="252" font-size="14" text-anchor="middle">複製檢查摘要</text>
+      <text class="t-s" x="28" y="296" font-size="12">已複製，可以貼到群組。裡面有精確座標…</text>
+      <g font-size="15" text-anchor="middle">
+        <circle class="dot" cx="356" cy="48" r="14"/><text class="dot-t" x="356" y="53">1</text>
+        <circle class="dot" cx="356" cy="160" r="14"/><text class="dot-t" x="356" y="165">2</text>
+        <circle class="dot" cx="356" cy="247" r="14"/><text class="dot-t" x="356" y="252">3</text>
+      </g>
+    </svg>
+  </figure>
+  <ol class="steps">
+    <li><span><b>查民航局官方圖台、查氣象署警特報</b>：開官方網站，對一下起飛點和整條航線的禁飛區，以及大雨、強風、颱風警報。這一步不能省。官方圖台會直接開在你選的位置（網址裡帶著座標）。</span></li>
+    <li><span><b>起飛前人工確認</b>：點開有三項提醒可以勾。勾完也不會變綠燈，只是幫你記得；換地點會自動清掉。</span></li>
+    <li><span><b>複製檢查摘要</b>：把結論和四行摘要複製起來，貼到 LINE 群組給隊友看。裡面有精確座標，傳出去前想一下；不能複製的手機就直接截圖。摘要沒有完整的原因、電話和勾選，不能當成完整的勤務紀錄。</span></li>
+  </ol>
+</section>
+
+<!-- ⑦ 地圖 -->
+<section id="map">
+  <h2><span class="no">7</span>地圖和圖層</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 380 380" role="img" aria-label="地圖：圖層開關、放大縮小、換成空照圖">
+      <g font-size="12">
+        <rect class="ph-btn" x="10" y="10" width="78" height="34" rx="8"/><rect class="ph-zone-p" x="18" y="20" width="14" height="14" rx="3"/><text class="t" x="38" y="32">限航區</text>
+        <rect class="ph-btn" x="96" y="10" width="66" height="34" rx="8"/><rect class="ph-zone-r" x="104" y="20" width="14" height="14" rx="3"/><text class="t" x="124" y="32">機場</text>
+        <rect class="ph-btn" x="170" y="10" width="102" height="34" rx="8"/><rect class="ph-zone-r" x="178" y="20" width="14" height="14" rx="3"/><text class="t" x="198" y="32">縣市禁飛區</text>
+        <rect class="ph-btn" x="280" y="10" width="90" height="34" rx="8" opacity=".5"/><rect class="ph-zone-g" x="288" y="20" width="14" height="14" rx="3" opacity=".5"/><text class="t" x="308" y="32" text-decoration="line-through" opacity=".6">國家公園</text>
+      </g>
+      <rect class="ph-map" x="10" y="56" width="330" height="260" rx="10"/>
+      <path class="ph-sea" d="M10 250q70-40 120 0t120 20 90-30v76H10z"/>
+      <path class="ph-zone-r" d="M40 90l80-10 30 60-60 40-55-30z"/>
+      <path class="ph-zone-p" d="M210 80l100 20-20 80-80-30z"/>
+      <circle class="ph-pin" cx="170" cy="200" r="11"/>
+      <rect class="ph-white" x="22" y="68" width="34" height="68" rx="6" stroke="#9aa9b1"/>
+      <text class="t-d" x="39" y="96" font-size="20" text-anchor="middle" font-family="sans-serif">＋</text>
+      <text class="t-d" x="39" y="128" font-size="20" text-anchor="middle" font-family="sans-serif">－</text>
+      <rect class="ph-btn" x="10" y="328" width="120" height="42" rx="8"/><text class="t" x="70" y="354" font-size="14" text-anchor="middle">換成空照圖</text>
+      <g font-size="15" text-anchor="middle">
+        <circle class="dot" cx="356" cy="76" r="14"/><text class="dot-t" x="356" y="81">1</text><path class="arrow" d="M356 62v-12"/>
+        <circle class="dot" cx="72" cy="102" r="14"/><text class="dot-t" x="72" y="107">2</text>
+        <circle class="dot" cx="146" cy="349" r="14"/><text class="dot-t" x="146" y="354">3</text>
+      </g>
+    </svg>
+  </figure>
+  <ol class="steps">
+    <li><span><b>圖層按鈕</b>：限航區、機場、機場外圍、縣市禁飛區、商港、國家公園、要塞堡壘。點一下就關掉（變淡、字被劃掉），再點一下打開。<b>只影響地圖畫不畫，判斷照樣全部都算。</b></span></li>
+    <li><span><b>＋／－</b>：放大縮小，也可以用兩根手指縮放。</span></li>
+    <li><span><b>換成空照圖</b>：看真實的地面照片，找起降場地比較方便；再按一次換回電子地圖。</span></li>
+  </ol>
+  <p class="small"><b>地圖的顏色只是分種類，不是燈號</b>：綠色是國家公園，一樣要另外申請。能不能飛看判斷卡。三角形 ▲ 是要塞堡壘的大概位置，離 4.6 公里內會提醒；位置來自網路社群整理，不是國防部的正式範圍。</p>
+</section>
+
+<!-- ⑧ 氣象 -->
+<section id="weather">
+  <h2><span class="no">8</span>氣象和機型</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 380 330" role="img" aria-label="氣象區：機型選單、抗風上限、最大風、日出日落、預報時間、12 小時預報">
+      <rect class="ph-card" x="10" y="10" width="320" height="310" rx="14"/>
+      <text class="t" x="28" y="46" font-size="18" font-weight="700">氣象</text>
+      <text class="t" x="120" y="46" font-size="13">機型</text>
+      <rect class="ph-btn" x="156" y="24" width="160" height="34" rx="6"/><text class="t" x="166" y="46" font-size="12">其他，自己填</text><path class="tri" d="M296 38h12l-6 7z"/>
+      <text class="t" x="28" y="90" font-size="12.5">抗風上限（m/s，看說明書）</text>
+      <rect class="ph-btn" x="196" y="72" width="60" height="30" rx="6"/><text class="t" x="206" y="92" font-size="13">12</text>
+      <text class="t" x="28" y="134" font-size="15" font-weight="700">接下來 2 小時最大風 6.4 m/s</text>
+      <text class="t" x="28" y="158" font-size="12.5">機型上限 12 m/s</text>
+      <text class="t" x="28" y="182" font-size="12.5">現在地面陣風 5.2 m/s｜陰天｜11°C</text>
+      <text class="t" x="28" y="214" font-size="12.5">今天日出 06:39，日落 17:19</text>
+      <text class="t" x="28" y="246" font-size="12.5">預報抓取時間：12/27 22:25</text>
+      <text class="t" x="28" y="284" font-size="13" text-decoration="underline">▸ 看接下來 12 小時的預報</text>
+      <g font-size="15" text-anchor="middle">
+        <circle class="dot" cx="356" cy="41" r="14"/><text class="dot-t" x="356" y="46">1</text>
+        <circle class="dot" cx="356" cy="87" r="14"/><text class="dot-t" x="356" y="92">2</text>
+        <circle class="dot" cx="356" cy="129" r="14"/><text class="dot-t" x="356" y="134">3</text>
+        <circle class="dot" cx="356" cy="209" r="14"/><text class="dot-t" x="356" y="214">4</text>
+        <circle class="dot" cx="356" cy="241" r="14"/><text class="dot-t" x="356" y="246">5</text>
+        <circle class="dot" cx="356" cy="279" r="14"/><text class="dot-t" x="356" y="284">6</text>
+      </g>
+    </svg>
+  </figure>
+  <ol class="steps">
+    <li><span><b>選機型</b>：選你的空拍機，風的門檻就用它的抗風上限。手機會記住，下次不用再選。</span></li>
+    <li><span><b>清單裡沒有？</b>選「其他，自己填」（圖上就是這個情況），會多一格讓你照說明書填抗風上限（m/s，3～25）。還沒選機型時，先用清單裡最低的 10.7 m/s。</span></li>
+    <li><span><b>最大風</b>：接下來 2 小時裡，地面風、地面陣風、80 公尺、120 公尺高的風取最大的。達到機型上限是紅燈，達到三分之二會提醒。下面一行是現在的地面陣風、天氣和氣溫。</span></li>
+    <li><span><b>日出日落</b>：手機自己算，沒網路也有。</span></li>
+    <li><span><b>預報抓取時間</b>：超過 1 小時會提醒，超過 3 小時就不能當準，請連上網路再看一次。</span></li>
+    <li><span><b>12 小時預報</b>：點開看每小時的陣風、120 公尺高的風、雨和天氣，偏大、超過上限的會標顏色，方便挑時間。</span></li>
+  </ol>
+  <p class="small">兩小時內可能有雷雨、可能下雨、能見度不到 1 公里，判斷卡也會提醒。預報是電腦算的，不是現場量的，山區、海邊、高樓旁的風可能大很多，到現場還是要自己確認。</p>
+</section>
+
+<!-- ⑨ 圖資日期 -->
+<section id="data">
+  <h2><span class="no">9</span>圖資日期：資料是不是最新的</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 380 300" role="img" aria-label="頂端圖資日期和最下面的圖資日期區">
+      <rect class="ph-head" x="10" y="10" width="320" height="64" rx="10"/>
+      <text class="t-w" x="24" y="36" font-size="15" font-weight="700" font-family="sans-serif">空域小幫手</text>
+      <text class="t-w" x="24" y="62" font-size="12" text-decoration="underline" font-family="sans-serif">圖資日期　禁飛區 2026-12-24　限航區 2026-12-24</text>
+      <rect class="ph-card" x="10" y="88" width="320" height="202" rx="14"/>
+      <text class="t" x="28" y="120" font-size="17" font-weight="700">圖資日期</text>
+      <text class="t-s" x="28" y="146" font-size="12">每天自動檢查…這台裝置已經存好離線用的圖資</text>
+      <text class="t" x="28" y="180" font-size="13" font-weight="700">禁飛區、機場、商港、國家公園</text>
+      <text class="t" x="28" y="206" font-size="17" font-weight="700">2026-12-24 官方圖台更新</text>
+      <text x="28" y="230" font-size="13" font-weight="700" fill="#1c6b41">目前最新</text>
+      <text class="t-s" x="28" y="256" font-size="12">這版的變動：…</text>
+      <text class="t-s" x="28" y="278" font-size="12">上次檢查成功：12/27 14:15</text>
+      <g font-size="15" text-anchor="middle">
+        <circle class="dot" cx="356" cy="57" r="14"/><text class="dot-t" x="356" y="62">1</text>
+        <circle class="dot" cx="356" cy="141" r="14"/><text class="dot-t" x="356" y="146">2</text>
+        <circle class="dot" cx="356" cy="218" r="14"/><text class="dot-t" x="356" y="223">3</text>
+      </g>
+    </svg>
+  </figure>
+  <ol class="steps">
+    <li><span><b>頂端日期</b>：禁飛區、限航區現在用的是哪天的官方資料。點它直接跳到最下面看細節。字變黃是「圖資要注意」，變紅是「圖資不能當準」。</span></li>
+    <li><span><b>自動更新</b>：網站每天清晨 4 點、中午 12 點左右自動檢查民航局的新資料，你不用做任何事。有寫「這台裝置已經存好離線用的圖資」，代表檔案存進手機了；<b>還要沒有「圖資不能當準」的警告</b>，存的才是今天能用的資料。</span></li>
+    <li><span><b>狀態</b>：「目前最新」最好；寫「要注意」或「不能當準」時，請以官方圖台為準。這裡也會列出這一版改了哪些範圍、下一版什麼時候生效、上次檢查成功的時間。</span></li>
+  </ol>
+</section>
+
+<!-- ⑩ 加到主畫面 -->
+<section id="home">
+  <h2><span class="no">10</span>加到手機主畫面（像 App 一樣用）</h2>
+  <p>加到主畫面後，點圖示就直接打開，不用再找網址，沒訊號時也能用存好的圖資。</p>
+  <div class="tip"><b>先打開空域小幫手的首頁，再加到主畫面</b>，不要在這個說明頁加。從 LINE、Facebook 裡點開的，請先改用 Safari（iPhone）或 Chrome（Android）打開。
+    <p><a class="back" href="./">開啟空域小幫手首頁</a></p>
+    <p class="small">網址：marcopolo992.github.io/tccfddrone</p></div>
+  <div class="tabs"><a href="#iphone">iPhone／iPad</a><a href="#android">Android 安卓</a></div>
+
+  <h3 id="iphone">iPhone／iPad（用 Safari）</h3>
+  <div class="grid4">
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="步驟一：用 Safari 打開首頁，點分享；沒看到分享先點三個點">
+        <use href="#mph" width="200" height="360"/>
+        <rect class="ph-head" x="20" y="22" width="160" height="22" rx="7"/>
+        <rect class="ph-line" x="24" y="60" width="150" height="10" rx="5"/><rect class="ph-line" x="24" y="78" width="110" height="10" rx="5"/>
+        <rect class="ph-map" x="24" y="100" width="152" height="160" rx="8"/>
+        <rect class="ios-bar" x="18" y="292" width="164" height="40" rx="20"/>
+        <path class="ios-ico" d="M36 312h-8m0 0l5-5m-5 5l5 5"/>
+        <text class="t-s" x="46" y="316" font-size="10">github.io</text>
+        <path class="ios-ico" d="M124 314v-12m-5 5l5-5 5 5M118 309v10h12v-10"/>
+        <g class="ios-ico"><circle cx="153" cy="312" r="1.4"/><circle cx="159" cy="312" r="1.4"/><circle cx="165" cy="312" r="1.4"/></g>
+        <circle class="ring" cx="124" cy="311" r="14"/><circle class="ring" cx="159" cy="312" r="14"/>
+      </svg>
+      <figcaption>① 用 <b>Safari</b> 打開首頁，點「<b>分享</b>」（方框加向上箭頭）。沒看到分享，先點「<b>⋯</b>」或頁面選單，再點「分享」</figcaption>
+    </figure>
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="步驟二：往下滑，點加入主畫面">
+        <use href="#mph" width="200" height="360"/>
+        <rect class="sheet" x="18" y="110" width="164" height="230" rx="14"/>
+        <g font-size="13">
+          <rect class="sheet-row" x="28" y="126" width="144" height="36" rx="8"/><text class="t" x="40" y="149">拷貝</text>
+          <rect class="sheet-row" x="28" y="170" width="144" height="36" rx="8"/><text class="t" x="40" y="193">加入閱讀列表</text>
+          <rect class="sheet-row" x="28" y="214" width="144" height="36" rx="8"/><text class="t" x="40" y="237">加入主畫面</text>
+          <rect class="ios-ico" x="146" y="223" width="18" height="18" rx="4"/><path class="ios-ico" d="M155 227v10m-5-5h10"/>
+          <rect class="sheet-row" x="28" y="258" width="144" height="36" rx="8"/><text class="t" x="40" y="281">編輯動作…</text>
+        </g>
+        <rect class="ring" x="24" y="210" width="152" height="44" rx="10"/>
+        <path class="arrow" d="M100 330v-22m-7 7l7-7 7 7"/>
+      </svg>
+      <figcaption>② 選單往下滑，點「<b>加入主畫面</b>」</figcaption>
+    </figure>
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="步驟三：打開為網頁 App 保持開啟，點加入">
+        <use href="#mph" width="200" height="360"/>
+        <text class="t" x="28" y="54" font-size="12">取消</text>
+        <text class="t" x="172" y="54" font-size="13" font-weight="700" text-anchor="end">加入</text>
+        <circle class="ring" cx="158" cy="50" r="20"/>
+        <rect class="sheet" x="22" y="76" width="156" height="70" rx="10"/>
+        <use href="#ico" x="32" y="88" width="46" height="46"/>
+        <text class="t" x="88" y="108" font-size="13" font-weight="700">空域小幫手</text>
+        <text class="t-s" x="88" y="128" font-size="10">github.io</text>
+        <rect class="sheet" x="22" y="158" width="156" height="36" rx="10"/>
+        <text class="t" x="32" y="181" font-size="11">打開為網頁 App</text>
+        <rect x="140" y="168" width="30" height="17" rx="8.5" fill="#34c759"/><circle cx="161" cy="176.5" r="7" fill="#fff"/>
+        <rect class="ring" x="16" y="152" width="168" height="48" rx="12"/>
+      </svg>
+      <figcaption>③ 有「<b>打開為網頁 App</b>」就保持開啟，名稱留「空域小幫手」，點「<b>加入</b>」</figcaption>
+    </figure>
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="完成：主畫面出現空域小幫手圖示">
+        <use href="#mph" width="200" height="360"/>
+        <g class="ph-line">
+          <rect x="28" y="40" width="34" height="34" rx="9"/><rect x="83" y="40" width="34" height="34" rx="9"/><rect x="138" y="40" width="34" height="34" rx="9"/>
+          <rect x="28" y="96" width="34" height="34" rx="9"/><rect x="83" y="96" width="34" height="34" rx="9"/>
+        </g>
+        <use href="#ico" x="138" y="96" width="34" height="34"/>
+        <circle class="ring" cx="155" cy="113" r="25"/>
+        <text class="t" x="155" y="148" font-size="9" text-anchor="middle">空域小幫手</text>
+      </svg>
+      <figcaption>④ 主畫面出現圖示。從圖示打開一次，等圖資存好（見第 11 段）</figcaption>
+    </figure>
+  </div>
+  <ul class="small">
+    <li>分享選單裡找不到「加入主畫面」：滑到最下面點「編輯動作」，把它加進來。</li>
+    <li>iPhone 的 Chrome 也可以：點網址列右邊的分享 →「加入主畫面」→「新增」。</li>
+    <li>不同 iOS 版本、工具列擺法，按鈕位置會有點不一樣，找「分享」和「加入主畫面」這兩個字就對了。</li>
+  </ul>
+
+  <h3 id="android">Android 安卓（用 Chrome）</h3>
+  <div class="grid4">
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="步驟一：用 Chrome 打開首頁，點右上三個點">
+        <use href="#mph" width="200" height="360"/>
+        <rect class="ios-bar" x="18" y="22" width="164" height="30" rx="15"/>
+        <text class="t-s" x="30" y="42" font-size="11">github.io/tccfddrone</text>
+        <g class="ios-ico"><circle cx="168" cy="30" r="1.5"/><circle cx="168" cy="37" r="1.5"/><circle cx="168" cy="44" r="1.5"/></g>
+        <circle class="ring" cx="168" cy="37" r="14"/>
+        <rect class="ph-head" x="20" y="60" width="160" height="22" rx="7"/>
+        <rect class="ph-line" x="24" y="96" width="150" height="10" rx="5"/><rect class="ph-line" x="24" y="114" width="110" height="10" rx="5"/>
+        <rect class="ph-map" x="24" y="136" width="152" height="190" rx="8"/>
+      </svg>
+      <figcaption>① 用 <b>Chrome</b> 打開首頁，點右上「<b>⋮</b>」</figcaption>
+    </figure>
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="步驟二：點安裝並建立捷徑">
+        <use href="#mph" width="200" height="360"/>
+        <rect class="sheet" x="50" y="22" width="136" height="200" rx="10"/>
+        <g font-size="11">
+          <text class="t" x="62" y="50">新分頁</text>
+          <text class="t" x="62" y="80">書籤</text>
+          <text class="t" x="62" y="110">分享…</text>
+          <text class="t" x="62" y="146" font-weight="700">安裝並建立捷徑</text>
+          <text class="t" x="62" y="190">設定</text>
+        </g>
+        <rect class="ring" x="54" y="126" width="128" height="30" rx="8"/>
+      </svg>
+      <figcaption>② 點「<b>安裝並建立捷徑</b>」（有的版本寫「加到主畫面」或「安裝應用程式」）</figcaption>
+    </figure>
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="步驟三：點安裝；沒有安裝就點建立捷徑">
+        <use href="#mph" width="200" height="360"/>
+        <rect class="sheet" x="20" y="110" width="160" height="140" rx="12"/>
+        <use href="#ico" x="34" y="126" width="40" height="40"/>
+        <text class="t" x="84" y="151" font-size="13" font-weight="700">空域小幫手</text>
+        <rect class="sheet-row" x="32" y="182" width="136" height="26" rx="6"/><text class="t" x="100" y="200" font-size="12" font-weight="700" text-anchor="middle">安裝</text>
+        <rect class="sheet-row" x="32" y="214" width="136" height="26" rx="6"/><text class="t" x="100" y="232" font-size="12" text-anchor="middle">建立捷徑</text>
+        <rect class="ring" x="28" y="178" width="144" height="34" rx="8"/>
+      </svg>
+      <figcaption>③ 選「<b>安裝</b>」照畫面完成；沒有安裝選項就選「<b>建立捷徑</b>」→「新增」</figcaption>
+    </figure>
+    <figure class="pic mini">
+      <svg viewBox="0 0 200 360" role="img" aria-label="完成：主畫面出現空域小幫手圖示">
+        <use href="#mph" width="200" height="360"/>
+        <g class="ph-line">
+          <circle cx="45" cy="57" r="17"/><circle cx="100" cy="57" r="17"/><circle cx="155" cy="57" r="17"/>
+          <circle cx="45" cy="113" r="17"/><circle cx="100" cy="113" r="17"/>
+        </g>
+        <use href="#ico" x="138" y="96" width="34" height="34"/>
+        <circle class="ring" cx="155" cy="113" r="25"/>
+        <text class="t" x="155" y="148" font-size="9" text-anchor="middle">空域小幫手</text>
+      </svg>
+      <figcaption>④ 主畫面或應用程式清單出現圖示。從圖示打開一次，等圖資存好</figcaption>
+    </figure>
+  </div>
+  <p class="small">三星手機的「Samsung 瀏覽器」：點右下「☰」，找「新增頁面至」→「主螢幕」。各家手機的字可能有一點不一樣，找「主畫面」「主螢幕」「安裝」這幾個字就對了。</p>
+</section>
+
+<!-- ⑪ 離線 -->
+<section id="offline">
+  <h2><span class="no">11</span>沒訊號的地方也能用</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 340 330" role="img" aria-label="出門前確認：已經存好離線用的圖資，而且沒有圖資不能當準的警告">
+      <rect class="ph-body" x="20" y="10" width="300" height="310" rx="36"/>
+      <rect class="ph-screen" x="32" y="22" width="276" height="286" rx="26"/>
+      <text class="t" x="170" y="48" font-size="12" text-anchor="middle">✈ 開飛航模式試一次</text>
+      <rect class="ph-card" x="44" y="66" width="252" height="226" rx="10"/>
+      <text class="t" x="58" y="98" font-size="17" font-weight="700">圖資日期</text>
+      <text class="t-s" x="58" y="126" font-size="11.5">每天自動檢查兩次，有新版會自己換上。</text>
+      <text class="t" x="62" y="164" font-size="12.5" font-weight="700">這台裝置已經存好離線用的</text>
+      <text class="t" x="62" y="186" font-size="12.5" font-weight="700">圖資，沒訊號也能看。</text>
+      <rect class="ring" x="46" y="134" width="248" height="68" rx="12"/>
+      <text class="t" x="58" y="230" font-size="13" font-weight="700">禁飛區、機場、商港、國家公園</text>
+      <text class="t-s" x="58" y="254" font-size="12">2026-12-24 官方圖台更新</text>
+      <text class="t-s" x="58" y="276" font-size="12">限航區　2026-12-24 生效</text>
+    </svg>
+    <figcaption>看到框起來這句，代表檔案存好了；再確認沒有「圖資不能當準」的警告（日期是示意）</figcaption>
+  </figure>
+  <h3>出門前，先把圖資存好</h3>
+  <ol class="steps">
+    <li><span>在有網路的地方，<b>從手機主畫面的圖示</b>打開空域小幫手。</span></li>
+    <li><span>點上方「圖資日期」，跳到最下面的圖資資訊。</span></li>
+    <li><span>等到出現「<b>這台裝置已經存好離線用的圖資，沒訊號也能看。</b>」，而且頂端日期和判斷卡<b>沒有「圖資不能當準」</b>的警告（存好了不代表今天能用，例如當期資料暫停使用時）。寫「正在確認今天的離線圖資」就再等一下。</span></li>
+    <li><span>建議出發前開飛航模式，從圖示打開試一次。</span></li>
+  </ol>
+  <table class="off">
+    <caption>沒網路時，哪些能用？</caption>
+    <tbody>
+      <tr><th>存好的空域圖資、燈號判斷</th><td>✅ 可以</td></tr>
+      <tr><th>貼座標、點地圖選位置</th><td>✅ 可以</td></tr>
+      <tr><th>日出、日落</th><td>✅ 可以</td></tr>
+      <tr><th>這份使用說明</th><td>✅ 可以</td></tr>
+      <tr><th>手機定位</th><td>🟡 看手機和現場收不收得到衛星</td></tr>
+      <tr><th>氣象</th><td>🟡 只有之前看過的（最近 20 個地點），要看抓取時間，超過 3 小時不能當準</td></tr>
+      <tr><th>地圖底圖、空照圖</th><td>❌ 不會特別存，可能是空白（空域範圍照樣畫）</td></tr>
+      <tr><th>搜尋地名</th><td>❌ 要網路</td></tr>
+      <tr><th>民航局官方圖台、氣象署警特報</th><td>❌ 要網路</td></tr>
+    </tbody>
+  </table>
+  <p class="tip">離線時看到的是手機上次存好的資料，可能沒有最新公告。看到「不能當準」，請先恢復網路再確認一次。</p>
+  <p class="small">不同手機、瀏覽器的離線資料不一定共用（例如 iPhone 主畫面圖示和 Safari 是分開存的）。請用出勤時真的會用的那個圖示或瀏覽器，先連網打開並確認圖資存好。氣象只留最近看過的 20 個地點；地圖底圖不會特別存，看過的地方離線也不一定有。</p>
+</section>
+
+<!-- ⑫ 常見問題 -->
+<section id="faq">
+  <h2><span class="no">12</span>常見問題</h2>
+  <figure class="pic phone">
+    <svg viewBox="0 0 340 250" role="img" aria-label="手機詢問能不能取用位置時，按允許">
+      <rect class="ph-body" x="20" y="10" width="300" height="230" rx="36"/>
+      <rect class="ph-screen" x="32" y="22" width="276" height="206" rx="26"/>
+      <rect class="sheet" x="56" y="44" width="228" height="166" rx="14"/>
+      <text class="t" x="170" y="80" font-size="14" font-weight="700" text-anchor="middle">要允許這個網站</text>
+      <text class="t" x="170" y="102" font-size="14" font-weight="700" text-anchor="middle">取用你的位置嗎？</text>
+      <path d="M56 126h228M170 126v84" stroke="#9aa9b1"/>
+      <text class="t-s" x="113" y="174" font-size="14" text-anchor="middle">不允許</text>
+      <text x="227" y="174" font-size="14" font-weight="700" text-anchor="middle" fill="#1769aa">允許</text>
+      <circle class="ring" cx="227" cy="169" r="28"/>
+    </svg>
+    <figcaption>最常卡住的地方：手機問能不能取用位置時，要按「允許」（各家手機的字不太一樣）</figcaption>
+  </figure>
+  <dl class="qa">
+    <dt>按了「用我現在的位置」，找不到位置？</dt>
+    <dd>到手機「設定」把定位服務打開，並允許 Safari／Chrome 取用位置（iPhone 再打開「精確位置」）。到空曠的地方再試，或直接在地圖上點起飛點。</dd>
+    <dt>定位的位置不準？</dt>
+    <dd>放大地圖，按住藍點拖到實際起飛的地方。</dd>
+    <dt>搜尋不到地址？</dt>
+    <dd>門牌常常找不到，改打簡短的地名、附近地標，或貼座標、直接點地圖。</dd>
+    <dt>為什麼永遠不會出現綠燈？</dt>
+    <dd>這個工具不是飛行許可，也還沒接上氣象署警特報，所以最好就是黃燈「初步檢查完成，還要人工確認」。</dd>
+    <dt>黃燈可以飛嗎？</dt>
+    <dd>先看是哪一種黃燈。「資料不足」先別飛；「有限制」要照原因確認、申請；「初步檢查完成」要看過官方圖台和警特報。</dd>
+    <dt>看起來不在紅區，為什麼亮紅燈？</dt>
+    <dd>可能離邊界比定位誤差還近，也可能是天黑了或風太大。看判斷卡的原因清單。</dd>
+    <dt>把紅色圖層關掉就可以飛嗎？</dt>
+    <dd>不行。圖層只影響地圖畫不畫，判斷照樣全部都算。</dd>
+    <dt>出現「資料不足」或「圖資不能當準」？</dt>
+    <dd>先確認網路，卡片上有「重新讀取」就按一下，沒有就關掉重開。<b>圖資</b>的問題看最下面的「圖資日期」；<b>氣象</b>的問題看判斷卡的原因和「氣象」區。還是一樣，空域以民航局官方圖台為準，天候另查氣象署。</dd>
+    <dt>地圖一片空白？</dt>
+    <dd>底圖要網路才抓得到。存好的空域範圍和判斷還是能用。</dd>
+    <dt>換了位置，勾好的人工確認怎麼不見了？</dt>
+    <dd>每個地點都要重新確認，所以換地點會自動清掉。</dd>
+    <dt>已經加到主畫面，為什麼沒訊號還是不能用？</dt>
+    <dd>要先在有網路時從主畫面圖示打開，等「已經存好離線用的圖資」出現，而且沒有「圖資不能當準」的警告（見第 11 段）。</dd>
+    <dt>畫面怎麼變黑了？</dt>
+    <dd>手機開了深色模式，畫面會跟著變暗；紅、黃判斷卡的顏色不變。</dd>
+    <dt>要付費或註冊嗎？</dt>
+    <dd>不用。個人和公務查詢都可以用，但僅供非商業用途，不得商用。</dd>
+  </dl>
+  <p><a class="back" href="./">← 回到空域小幫手</a></p>
+</section>
+</main>
+<footer>【僅供非商業用途使用，不得商用】資料來源：交通部民用航空局、內政部、Open-Meteo、© OpenStreetMap 貢獻者</footer>
+</body>
+</html>

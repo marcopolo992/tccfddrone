@@ -82,7 +82,7 @@ export const between = (a, b) => Math.hypot((a.lng - b.lng) * 111320 * Math.cos(
 // 使用者貼上的座標：24.13, 121.27、121.27 24.13、N24.13 E121.27、24.13N 121.27E、24°07'48"N 121°16'12"E、
 // 北緯24.13 東經121.27、24.13° 121.27° 都認得。方位字母要嘛都寫在數字前面、要嘛都寫在後面
 // 不是座標、方位寫錯（南緯、西經）、分秒超過 60、或不在臺灣附近就回傳 null
-const NUM = String.raw`(\d{1,3}(?:\.\d+)?)(?:\s*°\s*(\d{1,2}(?:\.\d+)?)\s*'(?:\s*(\d{1,2}(?:\.\d+)?)\s*"?)?)?\s*°?`;
+const NUM = String.raw`(\d{1,3}(?:\.\d+)?)(?:\s*°\s*(\d{1,2}(?:\.\d+)?)\s*'(?:\s*(\d{1,2}(?:\.\d+)?)(?!\d)\s*"?)?)?\s*°?`;
 const STYLE = { pre: new RegExp(String.raw`([NSEW])\s*` + NUM, 'gi'), post: new RegExp(NUM + String.raw`\s*([NSEW])`, 'gi'), bare: new RegExp(NUM, 'g') };
 // 外層的括號、引號、句尾標點先拿掉：(N24.137, E121.276)、[121.276,24.137]、24.137,121.276。
 const tidyCoords = text => text.normalize('NFKC').replace(/[()[\]{}【】「」『』〔〕<>]/g, ' ').replace(/[。.,;、\s]+$/, '').trim()
@@ -90,12 +90,15 @@ const tidyCoords = text => text.normalize('NFKC').replace(/[()[\]{}【】「」�
   .replace(/[度]/g, '°').replace(/[′’分]/g, "'").replace(/[″”秒]|''/g, '"');
 export function parseCoords(text) {
   const t = tidyCoords(text);
+  if (/\d\s*\+\s*\d/.test(t)) return null;   // 24+121 是道路里程的寫法，不是座標（+ 只能放在數字前面當正號）
   const style = /^[NSEW]/i.test(t) ? 'pre' : /[NSEW]$/i.test(t) ? 'post' : /[NSEW]/i.test(t) ? null : 'bare';
   if (!style) return null;
   const re = STYLE[style], parts = [...t.matchAll(re)];
   if (parts.length !== 2 || t.replace(re, '').replace(/[\s,;、()+]/g, '')) return null;
   // 沒有方位字母時，兩個數字中間一定要有分隔（12124.137 不是 121, 24.137）
   if (style === 'bare' && parts[1].index === parts[0].index + parts[0][0].length && !/[\s°]$/.test(parts[0][0])) return null;
+  // 沒有方位字母時，兩個數字要嘛都有度數符號、要嘛都沒有（121°24.137 是只貼了一半的度分，不是 24.137, 121）
+  if (style === 'bare' && parts[0][0].includes('°') !== parts[1][0].includes('°')) return null;
   const val = m => {
     const [h = '', d, mi, sec] = style === 'pre' ? [m[1], m[2], m[3], m[4]] : style === 'post' ? [m[4], m[1], m[2], m[3]] : ['', m[1], m[2], m[3]];
     // 度分秒：分、秒要小於 60，前一格有小數就不能再接下一格
@@ -120,6 +123,47 @@ export function looksLikeCoords(text) {
   const t = tidyCoords(text);
   return /^[\s\d.,;:、()°'"NSEW+\-/]+$/i.test(t) && /\d/.test(t)
     && ((t.match(/\d+(?:\.\d+)?/g) ?? []).length >= 2 || /\d\.\d/.test(t) || /[NSEW]\s*\d|\d\s*°?\s*[NSEW]/i.test(t));
+}
+
+// 檢查摘要的位置那一行。座標六位小數、定位誤差無條件進位，貼回搜尋框時 searchPlan 認得。
+// 從舊版（v12 以前：五位小數、誤差四捨五入）摘要貼回來的位置，再複製時照樣寫五位（digits = 5），下一個人貼回來才知道要用舊版的 pad
+export const whereText = (lat, lng, accuracy, digits = 6) => `${lat.toFixed(digits)}, ${lng.toFixed(digits)}` + (accuracy ? `（定位誤差約 ${Math.ceil(accuracy)} 公尺）` : '（手動選的位置）');
+
+// 搜尋框的字怎麼處理。只有兩種會直接定位：
+// 1. 整段就是座標（parseCoords 看得懂），前面可以加「位置：」「座標：」這類標籤；
+// 2. 這個 App 檢查摘要的位置那一行：定位誤差一起帶回來，另外多一點「pad」補座標四捨五入的誤差，
+//    離邊界多近才不會比原本寬鬆。pad 不寫回摘要，所以反覆複製貼上也不會越加越大。
+// 其他的只要有一點像座標，就留在手機裡（不送去外部地名搜尋，免得把精確位置送出去），也不自己挑數字去定位。
+const LABEL = /^(?:位置|座標|坐標|起飛點)\s*:?\s*/;
+const OWN = /^(\d{1,2}\.(\d{5,6})), (\d{3}\.(\d{5,6}))\((?:手動選的位置|定位誤差約 (\d{1,5}) 公尺)\)$/;
+const clean = text => String(text).normalize('NFKC').replace(/\p{Cf}/gu, '').trim();   // 零寬空白這類看不見的字拿掉
+export function searchPlan(text) {
+  const t = clean(text), bare = t.replace(LABEL, '');
+  const at = parseCoords(t) ?? (bare !== t ? parseCoords(bare) : null);
+  if (at) return { go: at };
+  const own = bare.match(OWN), here = own && parseCoords(`${own[1]}, ${own[3]}`);
+  // 六位小數最多差約 0.08 公尺 → pad 0.1；五位小數（舊版）座標最多差約 0.75 公尺、誤差四捨五入最多少 0.5 公尺 → pad 1.5
+  const old = own?.[2].length === 5 || own?.[4].length === 5;
+  if (here) return { go: { ...here, ...(own[5] ? { accuracy: +own[5] } : {}), pad: old ? 1.5 : 0.1, digits: old ? 5 : 6 } };
+  return mayBeCoords(t) || mayBeCoords(bare) || (bare !== t && (bare.match(/\d+/g) ?? []).length >= 2) ? { block: true } : { send: true };
+}
+// 有沒有一點像座標。道路里程（24.137 公里、121.276K）、「85°C」、門牌（3段99號12樓）、開頭的郵遞區號先拿掉，不算。
+const MILE = /\d+(?:\.\d+)?\s*(?:公里|km|k)(?![a-z])/gi, TEMP = /\d+\s*(?:°|度)\s*C(?![a-z])/gi;
+const ADDR = /\d+(?=\s*[段巷弄號樓之室鄰])/g, ZIP = /^\d{3,6}\s*(?=\S{0,4}?[縣市])/;
+const PLUS = /(?:^|[^0-9a-z])[2-9cfghjmpqrvwx]{4,8}\+[2-9cfghjmpqrvwx]{2,3}(?![0-9a-z])/i;   // Google 的 Plus Code（7QP347PG+RC）
+export function mayBeCoords(text) {
+  const t = clean(text);
+  if (/:\/\/|%[0-9a-f]{2}/i.test(t) || PLUS.test(t)) return true;   // 網址、編碼過的字、Plus Code
+  if (!/\d/.test(t)) return false;                                 // 沒有數字就不會有座標（「經緯科技」照常搜尋）
+  if (looksLikeCoords(t)) return true;
+  if (/座標|坐標|經緯|經度|緯度|北緯|南緯|東經|西經|TWD|WGS|\b(?:lat|lng|lon)\b/i.test(t)) return true;
+  const s = t.replace(MILE, ' ').replace(TEMP, ' ').replace(ZIP, ' ').replace(ADDR, ' ');
+  return /\d\s*[.。·・･]\s*\d/.test(s)                             // 小數（句號、中間點當小數點也算）
+    || /\d\s*[,，、]\s*\d{3,}/.test(s)                             // 24,13700、24、13700
+    || /\d{6,}/.test(s) || /\d{1,3}\s+\d{4,}/.test(s)              // 一長串數字（度分秒連寫、TWD97、24 13700）
+    || /\d\s*(?:°|度|′|″|')/.test(s)                               // 度分秒符號
+    || /(?:^|[^a-z])[NSEW]\s*\d{2}|\d{2}\s*[NSEW](?![a-z])/i.test(s) // 方位字母貼著數字（S1 出口不算）
+    || (s.match(/\d+/g) ?? []).length >= 5;                        // 很多組數字（24 08 13 121 16 34）
 }
 
 // 圖資裡的一筆是不是正常的範圍：Polygon／MultiPolygon、每一圈至少四個點、都是數字、頭尾相接；

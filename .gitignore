@@ -15,3 +15,6 @@ _site/
 *.pem
 *.key
 *授權碼*
+# 一頁快速說明轉出來的檔（由 docs/quick-guide.html 產生）
+docs/*.pdf
+docs/*.png

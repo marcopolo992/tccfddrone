@@ -276,5 +276,39 @@ class Site(unittest.TestCase):
             b.restore("https://x.github.io/r/", down)
 
 
+class HelpPage(unittest.TestCase):
+    """真的 web/ 裡的使用說明頁：有入口、目錄連得到、不載入任何程式或外部資源"""
+    WEB = Path(__file__).resolve().parents[1] / "web"
+
+    def test_help_page_is_linked_and_complete(self):
+        import re
+        index = (self.WEB / "index.html").read_text(encoding="utf-8")
+        help_ = (self.WEB / "help.html").read_text(encoding="utf-8-sig")   # 開頭有 BOM 也算（離線程式也這樣認）
+        self.assertIn('href="help.html"', index)
+        self.assertTrue((self.WEB / "help.css").exists())
+        self.assertIn('href="./"', help_)                                  # 回到首頁
+        ids = set(re.findall(r'\bid="([^"]+)"', help_))
+        for target in re.findall(r'href="#([^"]+)"', help_):            # 目錄和內部連結都找得到
+            self.assertIn(target, ids)
+        for sec in ("start", "place", "card", "lights", "reasons", "check", "map", "weather", "data", "home", "offline", "faq"):
+            self.assertIn(sec, ids)
+        self.assertNotIn("<script", help_)                                  # 說明頁不跑程式
+        self.assertNotIn(" style=", help_)                                  # 連線限制不允許行內樣式
+        self.assertIsNone(re.search(r'(?:src|href)="(?:https?:)?//(?!marcopolo992\.github\.io/tccfddrone/)', help_))
+        self.assertIn("script-src 'none'", help_)
+        self.assertIn('<link rel="stylesheet" href="help.css">', help_)        # 樣式表真的有載入
+        toc = re.search(r'<nav aria-label="說明目錄">(.*?)</nav>', help_, re.S)   # 目錄要在，而且 12 段都連得到
+        self.assertIsNotNone(toc)
+        sections = re.findall(r'<section id="([^"]+)">(.*?)</section>', help_, re.S)
+        self.assertEqual(len(sections), 12)
+        for sid, body in sections:
+            self.assertIn(f'href="#{sid}"', toc.group(1))
+            self.assertIn("<svg", body, f"第 {sid} 段沒有示意圖")
+        # 離線程式認說明頁的方式：開頭五行一字不差，版本標記整頁只有一個（版本號由 sw.test.mjs 對 sw.js）
+        self.assertTrue(re.match(r'<!doctype html>\n<html lang="zh-Hant">\n<head>\n<meta charset="utf-8">\n<meta name="help-version" content="\d+">\n',
+                                 help_.replace("\r\n", "\n")))
+        self.assertEqual(help_.lower().count("help-version"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
